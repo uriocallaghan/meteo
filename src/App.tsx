@@ -7,6 +7,7 @@ import { isModelId, MODELS } from "./lib/models";
 import { hoursFromNow, nearestTimeIndex } from "./lib/time";
 import { Clock } from "./components/Clock";
 import { HourRail } from "./components/HourRail";
+import { HourStepper } from "./components/HourStepper";
 import { Legend } from "./components/Legend";
 import { ModelsEssay } from "./components/ModelsEssay";
 import { ModelSwitch } from "./components/ModelSwitch";
@@ -31,6 +32,7 @@ export function App() {
   const [essayOpen, setEssayOpen] = useState(false);
   const [retry, setRetry] = useState(0);
   const cache = useRef(new Map<ModelId, RainField>());
+  const dockRef = useRef<HTMLElement>(null);
   const copy = t(lang);
   const model = MODELS[modelId];
 
@@ -86,9 +88,23 @@ export function App() {
     return () => ac.abort();
   }, [place, model]);
 
+  // The mobile layout stacks the sheet on top of the dock, so both need its height.
+  useEffect(() => {
+    const dock = dockRef.current;
+    if (!dock) return;
+    const apply = () => {
+      document.documentElement.style.setProperty("--dock-h", `${Math.round(dock.offsetHeight)}px`);
+    };
+    apply();
+    const observer = new ResizeObserver(apply);
+    observer.observe(dock);
+    return () => observer.disconnect();
+  }, []);
+
   const clamped = field ? Math.min(Math.max(timeIndex, 0), Math.max(0, field.times.length - 1)) : 0;
   const iso = field?.times[clamped] ?? new Date().toISOString();
   const peak = field ? field.peaks[clamped] : 0;
+  const hourCount = field?.times.length ?? 0;
   const wetHours = useMemo(() => (field ? wetHourCount(field) : 0), [field]);
   const nextRain = useMemo(
     () => (field && wetHours > 0 ? nextWetIndex(field, clamped) : -1),
@@ -99,6 +115,39 @@ export function App() {
     setForecast(null);
     setEssayOpen(false);
   }, []);
+  const stepHour = useCallback(
+    (next: number) => {
+      setTimeIndex(Math.min(Math.max(next, 0), Math.max(0, hourCount - 1)));
+    },
+    [hourCount],
+  );
+  const goNow = useCallback(() => {
+    if (field) setTimeIndex(nearestTimeIndex(field.times));
+  }, [field]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setPlace(null);
+        setEssayOpen(false);
+        return;
+      }
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      // The range input already handles arrows natively when focused.
+      const target = event.target as HTMLElement | null;
+      if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
+      if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        setTimeIndex((i) => Math.max(0, i - 1));
+      } else if (event.key === "ArrowRight") {
+        event.preventDefault();
+        setTimeIndex((i) => Math.min(Math.max(0, hourCount - 1), i + 1));
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [hourCount]);
+
   const dry = status === "ready" && peak < RAIN_THRESHOLD;
 
   return (
@@ -145,22 +194,27 @@ export function App() {
           )}
         </div>
       ) : null}
-      <footer className="dock">
+      <footer className="dock" ref={dockRef}>
         <div className="dock-row">
           <ModelSwitch lang={lang} value={modelId} onChange={setModelId} />
-          <button
-            type="button"
-            className="essay-btn"
-            onClick={() => {
-              setEssayOpen(true);
-              setPlace(null);
-            }}
-          >
-            {copy.models}
-          </button>
+          <div className="dock-actions">
+            {field ? (
+              <HourStepper lang={lang} index={clamped} count={hourCount} onChange={stepHour} onNow={goNow} />
+            ) : null}
+            <button
+              type="button"
+              className="essay-btn"
+              onClick={() => {
+                setEssayOpen(true);
+                setPlace(null);
+              }}
+            >
+              {copy.models}
+            </button>
+          </div>
         </div>
         {field ? (
-          <HourRail lang={lang} times={field.times} peaks={field.peaks} index={clamped} onChange={setTimeIndex} />
+          <HourRail lang={lang} times={field.times} peaks={field.peaks} index={clamped} onChange={stepHour} />
         ) : null}
         <p className="credit">
           {copy[modelId]} · {model.agency} · {model.resolutionKm} km

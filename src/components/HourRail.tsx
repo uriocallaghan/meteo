@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { RAIN_THRESHOLD } from "../lib/colors";
+import { t } from "../lib/copy";
 import { formatHour, formatShortDay, signedHourLabel, madridHour } from "../lib/time";
 import type { Lang } from "../lib/types";
 
@@ -32,6 +33,7 @@ export function HourRail({
   index: number;
   onChange: (index: number) => void;
 }) {
+  const copy = t(lang);
   const peakList = useMemo(() => Array.from(peaks), [peaks]);
   const path = useMemo(() => profilePath(peakList), [peakList]);
   const days = useMemo(() => {
@@ -59,32 +61,39 @@ export function HourRail({
 
   return (
     <div className="rail" data-wettest={wettest}>
-      <div className="rail-plot">
-        <svg className="rail-profile" viewBox={`0 0 ${WIDTH} ${HEIGHT}`} preserveAspectRatio="none" aria-hidden="true">
-          {path ? <path d={path} /> : null}
-        </svg>
-        {days.map((day) => (
-          <span key={day.label + day.at} className="rail-day" style={{ left: `${day.at * 100}%` }} aria-hidden="true">
-            {day.label}
+      <div className="rail-scrub">
+        <div className="rail-plot">
+          <svg className="rail-profile" viewBox={`0 0 ${WIDTH} ${HEIGHT}`} preserveAspectRatio="none" aria-hidden="true">
+            {path ? <path d={path} /> : null}
+          </svg>
+          {days.map((day) => (
+            <span key={day.label + day.at} className="rail-day" style={{ left: `${day.at * 100}%` }} aria-hidden="true">
+              {day.label}
+            </span>
+          ))}
+          <span
+            className={`rail-cursor${left > 88 ? " is-flipped" : ""}`}
+            style={{ left: `${left}%` }}
+            aria-hidden="true"
+          >
+            <b>{signedHourLabel(times[clamped])} h</b>
+            <i className="rail-grip" />
           </span>
-        ))}
-        <span className={`rail-cursor${left > 88 ? " is-flipped" : ""}`} style={{ left: `${left}%` }} aria-hidden="true">
-          <b>
-            {signedHourLabel(times[clamped])} h
-          </b>
-        </span>
+        </div>
+        <div className="rail-track" aria-hidden="true" />
+        <input
+          className="rail-slider"
+          type="range"
+          min={0}
+          max={times.length - 1}
+          step={1}
+          value={clamped}
+          onChange={(event) => onChange(Number(event.target.value))}
+          aria-label={copy.hour}
+          aria-valuetext={`${formatShortDay(times[clamped], lang)} ${formatHour(times[clamped], lang)}`}
+          data-testid="hour-slider"
+        />
       </div>
-      <input
-        className="rail-slider"
-        type="range"
-        min={0}
-        max={times.length - 1}
-        step={1}
-        value={clamped}
-        onChange={(event) => onChange(Number(event.target.value))}
-        aria-label={formatHour(times[clamped], lang)}
-        data-testid="hour-slider"
-      />
     </div>
   );
 }

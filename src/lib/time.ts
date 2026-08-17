@@ -34,6 +34,8 @@ export function madridHour(iso: string): number {
   );
 }
 
+const RECENT_WINDOW_MS = 30 * 60 * 1000;
+
 export function nearestTimeIndex(times: string[], now = Date.now()): number {
   if (times.length === 0) return 0;
   let best = 0;
@@ -41,7 +43,7 @@ export function nearestTimeIndex(times: string[], now = Date.now()): number {
   for (let i = 0; i < times.length; i += 1) {
     const t = Date.parse(times[i]);
     const delta = Math.abs(t - now);
-    if (t >= now - 18 * 60 * 1000 && delta < bestDelta) {
+    if (t >= now - RECENT_WINDOW_MS && delta < bestDelta) {
       best = i;
       bestDelta = delta;
     }
