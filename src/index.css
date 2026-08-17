@@ -1,4 +1,3 @@
-@import "https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght,SOFT,WONK@9..144,300..900,0..100,0..1&display=swap";
 :root {
   --paper:#ede6d6;
   --ink:#14110c;
@@ -459,7 +458,9 @@ button {
 
 .step-btn:disabled {
   color:var(--ink-faint);
-  cursor:default
+  border-color:#14110c12;
+  cursor:default;
+  opacity:.55
 }
 
 .credit {
