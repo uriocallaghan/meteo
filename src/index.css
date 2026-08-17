@@ -262,14 +262,15 @@ button {
 }
 
 .model-switch {
-  gap:2px;
-  display:flex
+  gap: 2px;
+  display: flex;
+  flex-wrap: wrap;
 }
 
 .model-switch button {
-  text-align:left;
-  border:1px solid #0000;
-  padding:5px 11px 4px
+  text-align: left;
+  border: 1px solid #0000;
+  padding: 5px 9px 4px;
 }
 
 .model-switch button.is-active {
@@ -578,6 +579,23 @@ button {
 .essay article {
   border-top:1px solid var(--line);
   padding:16px 0
+}
+
+.essay-pick {
+  width: 100%;
+  text-align: left;
+  border: 1px solid #0000;
+  margin: -8px;
+  padding: 8px;
+}
+
+.essay-pick:hover,
+.essay-pick.is-active {
+  background: #14110c08;
+}
+
+.essay-pick.is-active {
+  border-color: var(--ink);
 }
 
 .essay h3 {

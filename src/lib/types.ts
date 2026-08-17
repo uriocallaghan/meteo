@@ -1,5 +1,6 @@
 export type Lang = "ca" | "es" | "fr" | "en";
-export type ModelId = "arome" | "icon" | "ifs";
+export type ModelId = "arome" | "icon" | "ifs" | "meteocat" | "aemet";
+export type ModelSource = "open-meteo" | "meteocat" | "aemet";
 export type Region = "catalan" | "french" | "aragonese";
 
 export type Place = {
@@ -14,7 +15,8 @@ export type Place = {
 
 export type Model = {
   id: ModelId;
-  apiModel: string;
+  source: ModelSource;
+  apiModel?: string;
   agency: string;
   resolutionKm: number;
   forecastHours: number;

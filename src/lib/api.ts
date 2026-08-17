@@ -1,5 +1,7 @@
+import { fetchAemetField } from "./aemet";
 import { COARSE_GRID, FINE_GRID, gridPoints } from "./geo";
 import { packField } from "./field";
+import { fetchMeteocatField } from "./meteocat";
 import type { Grid, Model, PointForecast, RainField } from "./types";
 
 const FORECAST_URL = "https://api.open-meteo.com/v1/forecast";
@@ -37,6 +39,7 @@ export async function fetchPointForecast(
   model: Model,
   signal?: AbortSignal,
 ): Promise<PointForecast> {
+  if (!model.apiModel) throw new Error(`No point API for ${model.id}`);
   const url = new URL(FORECAST_URL);
   url.searchParams.set("latitude", lat.toFixed(4));
   url.searchParams.set("longitude", lon.toFixed(4));
@@ -104,6 +107,8 @@ function wait(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 export async function fetchRainField(model: Model, signal?: AbortSignal): Promise<RainField> {
+  if (model.source === "meteocat") return fetchMeteocatField(signal);
+  if (model.source === "aemet") return fetchAemetField(signal);
   try {
     return await fetchField(model, FINE_GRID, signal);
   } catch (error) {

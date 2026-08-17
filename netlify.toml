@@ -6,6 +6,18 @@
   NODE_VERSION = "22"
 
 [[redirects]]
+  from = "/proxy/meteocat/*"
+  to = "https://static-m.meteo.cat/content/modelitzacio/geotiff/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/proxy/aemet/*"
+  to = "https://www.aemet.es/es/api-eltiempo/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/*"
   to = "/index.html"
   status = 200

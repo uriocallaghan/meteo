@@ -3,6 +3,20 @@ import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
 
 export default defineConfig({
+  server: {
+    proxy: {
+      "/proxy/meteocat": {
+        target: "https://static-m.meteo.cat",
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/proxy\/meteocat/, "/content/modelitzacio/geotiff"),
+      },
+      "/proxy/aemet": {
+        target: "https://www.aemet.es",
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/proxy\/aemet/, "/es/api-eltiempo"),
+      },
+    },
+  },
   plugins: [
     react(),
     VitePWA({
@@ -26,7 +40,7 @@ export default defineConfig({
         ],
       },
       workbox: {
-        navigateFallbackDenylist: [/^\/assets\//, /worker/i, /\.js$/i, /\.wasm$/i],
+        navigateFallbackDenylist: [/^\/assets\//, /^\/proxy\//, /worker/i, /\.js$/i, /\.wasm$/i],
         runtimeCaching: [
           {
             urlPattern: /^https:\/\/fonts\.(googleapis|gstatic)\.com\/.*/i,
@@ -43,6 +57,15 @@ export default defineConfig({
               cacheName: "forecast-json",
               networkTimeoutSeconds: 8,
               expiration: { maxEntries: 64, maxAgeSeconds: 60 * 60 },
+            },
+          },
+          {
+            urlPattern: /\/proxy\//,
+            handler: "NetworkFirst",
+            options: {
+              cacheName: "native-models",
+              networkTimeoutSeconds: 12,
+              expiration: { maxEntries: 128, maxAgeSeconds: 60 * 60 },
             },
           },
         ],

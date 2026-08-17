@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchPointForecast, fetchRainField } from "./lib/api";
 import { RAIN_THRESHOLD } from "./lib/colors";
 import { LANGS, readLang, t } from "./lib/copy";
-import { nextWetIndex, wetHourCount } from "./lib/field";
+import { forecastFromField, nextWetIndex, wetHourCount } from "./lib/field";
 import { isModelId, MODELS } from "./lib/models";
 import { hoursFromNow, nearestTimeIndex } from "./lib/time";
 import { Clock } from "./components/Clock";
@@ -73,6 +73,16 @@ export function App() {
 
   useEffect(() => {
     if (!place) return;
+    if (model.source !== "open-meteo") {
+      if (!field) {
+        setForecast(null);
+        setForecastLoading(true);
+        return;
+      }
+      setForecast(forecastFromField(field, place.lat, place.lon));
+      setForecastLoading(false);
+      return;
+    }
     const ac = new AbortController();
     setForecastLoading(true);
     fetchPointForecast(place.lat, place.lon, model, ac.signal)
@@ -86,7 +96,7 @@ export function App() {
         setForecastLoading(false);
       });
     return () => ac.abort();
-  }, [place, model]);
+  }, [place, model, field]);
 
   // The mobile layout stacks the sheet on top of the dock, so both need its height.
   useEffect(() => {
@@ -238,7 +248,17 @@ export function App() {
           onClose={() => setPlace(null)}
         />
       ) : null}
-      {essayOpen ? <ModelsEssay lang={lang} onClose={() => setEssayOpen(false)} /> : null}
+      {essayOpen ? (
+        <ModelsEssay
+          lang={lang}
+          selected={modelId}
+          onSelect={(id) => {
+            setModelId(id);
+            setEssayOpen(false);
+          }}
+          onClose={() => setEssayOpen(false)}
+        />
+      ) : null}
     </div>
   );
 }

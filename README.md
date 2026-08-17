@@ -1,6 +1,8 @@
 # Meteo · Pirineu
 
-Mapa de precipitació prevista al Pirineu català, francès i aragonès. Models AROME HD, ICON-EU i ECMWF IFS via [Open-Meteo](https://open-meteo.com/).
+Mapa de precipitació prevista al Pirineu català, francès i aragonès.
+
+Models en directe: **AROME HD**, **Meteocat WRF**, **AEMET HARMONIE-AROME**, **ICON-EU** i **ECMWF IFS**. AROME, ICON i IFS arriben via [Open-Meteo](https://open-meteo.com/); Meteocat i AEMET es llegeixen de les graelles públiques de precipitació de cada servei.
 
 **URL:** [https://meteo.uriocallaghan.com](https://meteo.uriocallaghan.com)
 

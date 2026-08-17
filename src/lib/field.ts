@@ -1,6 +1,6 @@
-import { FINE_GRID } from "./geo";
 import { colorForMm, RAIN_THRESHOLD } from "./colors";
-import type { Grid, RainField } from "./types";
+import { BOUNDS, FINE_GRID } from "./geo";
+import type { Grid, PointForecast, RainField } from "./types";
 
 export function packField(times: string[], series: number[][], grid: Grid = FINE_GRID): RainField {
   const n = grid.cols * grid.rows;
@@ -82,6 +82,30 @@ export function wetHourCount(field: RainField): number {
   let n = 0;
   for (const peak of field.peaks) if (peak >= RAIN_THRESHOLD) n += 1;
   return n;
+}
+
+export function sampleFieldSeries(field: RainField, lat: number, lon: number): number[] {
+  const gx = ((lon - BOUNDS.west) / (BOUNDS.east - BOUNDS.west)) * (field.cols - 1);
+  const gy = ((lat - BOUNDS.south) / (BOUNDS.north - BOUNDS.south)) * (field.rows - 1);
+  const out = new Array<number>(field.times.length);
+  for (let t = 0; t < field.times.length; t += 1) {
+    const offset = t * field.cols * field.rows;
+    const at = (col: number, row: number) => field.values[offset + row * field.cols + col] ?? 0;
+    out[t] = Math.max(0, sampleBicubic(at, field.cols, field.rows, gx, gy));
+  }
+  return out;
+}
+
+export function forecastFromField(field: RainField, lat: number, lon: number): PointForecast {
+  const precipitation = sampleFieldSeries(field, lat, lon);
+  const zeros = precipitation.map(() => 0);
+  return {
+    time: field.times,
+    precipitation,
+    snowfall: zeros,
+    temperature: zeros,
+    weatherCode: zeros,
+  };
 }
 
 const EDGE = 0.07;
