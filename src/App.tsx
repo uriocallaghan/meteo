@@ -1,0 +1,190 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { fetchPointForecast, fetchRainField } from "./lib/api";
+import { RAIN_THRESHOLD } from "./lib/colors";
+import { LANGS, readLang, t } from "./lib/copy";
+import { nextWetIndex, wetHourCount } from "./lib/field";
+import { isModelId, MODELS } from "./lib/models";
+import { hoursFromNow, nearestTimeIndex } from "./lib/time";
+import { Clock } from "./components/Clock";
+import { HourRail } from "./components/HourRail";
+import { Legend } from "./components/Legend";
+import { ModelsEssay } from "./components/ModelsEssay";
+import { ModelSwitch } from "./components/ModelSwitch";
+import { PlaceSheet } from "./components/PlaceSheet";
+import { RainMap } from "./components/RainMap";
+import type { Lang, ModelId, Place, PointForecast, RainField } from "./lib/types";
+
+function readModel(): ModelId {
+  const stored = localStorage.getItem("meteo-model");
+  return stored && isModelId(stored) ? stored : "arome";
+}
+
+export function App() {
+  const [lang, setLang] = useState<Lang>(readLang);
+  const [modelId, setModelId] = useState<ModelId>(readModel);
+  const [field, setField] = useState<RainField | null>(null);
+  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [timeIndex, setTimeIndex] = useState(0);
+  const [place, setPlace] = useState<Place | null>(null);
+  const [forecast, setForecast] = useState<PointForecast | null>(null);
+  const [forecastLoading, setForecastLoading] = useState(false);
+  const [essayOpen, setEssayOpen] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const cache = useRef(new Map<ModelId, RainField>());
+  const copy = t(lang);
+  const model = MODELS[modelId];
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    localStorage.setItem("meteo-lang", lang);
+  }, [lang]);
+
+  useEffect(() => {
+    localStorage.setItem("meteo-model", modelId);
+  }, [modelId]);
+
+  useEffect(() => {
+    const cached = cache.current.get(modelId);
+    if (cached) {
+      setField(cached);
+      setTimeIndex(nearestTimeIndex(cached.times));
+      setStatus("ready");
+      return;
+    }
+    const ac = new AbortController();
+    setStatus("loading");
+    setField(null);
+    fetchRainField(MODELS[modelId], ac.signal)
+      .then((next) => {
+        if (ac.signal.aborted) return;
+        cache.current.set(modelId, next);
+        setField(next);
+        setTimeIndex(nearestTimeIndex(next.times));
+        setStatus(next.times.length > 0 ? "ready" : "error");
+      })
+      .catch((error) => {
+        if (ac.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) return;
+        setStatus("error");
+      });
+    return () => ac.abort();
+  }, [modelId, retry]);
+
+  useEffect(() => {
+    if (!place) return;
+    const ac = new AbortController();
+    setForecastLoading(true);
+    fetchPointForecast(place.lat, place.lon, model, ac.signal)
+      .then((next) => {
+        if (ac.signal.aborted) return;
+        setForecast(next);
+        setForecastLoading(false);
+      })
+      .catch(() => {
+        if (ac.signal.aborted) return;
+        setForecastLoading(false);
+      });
+    return () => ac.abort();
+  }, [place, model]);
+
+  const clamped = field ? Math.min(Math.max(timeIndex, 0), Math.max(0, field.times.length - 1)) : 0;
+  const iso = field?.times[clamped] ?? new Date().toISOString();
+  const peak = field ? field.peaks[clamped] : 0;
+  const wetHours = useMemo(() => (field ? wetHourCount(field) : 0), [field]);
+  const nextRain = useMemo(
+    () => (field && wetHours > 0 ? nextWetIndex(field, clamped) : -1),
+    [field, clamped, wetHours],
+  );
+  const selectPlace = useCallback((next: Place) => {
+    setPlace(next);
+    setForecast(null);
+    setEssayOpen(false);
+  }, []);
+  const dry = status === "ready" && peak < RAIN_THRESHOLD;
+
+  return (
+    <div className="app">
+      <RainMap field={field} timeIndex={clamped} onSelect={selectPlace} />
+      <header className="topbar">
+        <p className="wordmark">
+          meteo
+          <span>pirineu</span>
+        </p>
+        <div className="langs">
+          {LANGS.map((code) => (
+            <button
+              key={code}
+              type="button"
+              className={code === lang ? "is-active" : ""}
+              onClick={() => setLang(code)}
+            >
+              {code}
+            </button>
+          ))}
+        </div>
+      </header>
+      {status === "ready" ? <Clock lang={lang} iso={iso} peak={peak} /> : null}
+      <Legend lang={lang} />
+      {status === "loading" ? <p className="status">{copy.loading}…</p> : null}
+      {status === "error" ? (
+        <p className="status">
+          {copy.error}{" "}
+          <button type="button" className="link-btn" onClick={() => setRetry((n) => n + 1)}>
+            {copy.retry}
+          </button>
+        </p>
+      ) : null}
+      {dry ? (
+        <div className="dry-note" data-testid="dry-note">
+          <p>{copy.noRain}</p>
+          {nextRain >= 0 && field ? (
+            <button type="button" className="link-btn" onClick={() => setTimeIndex(nextRain)}>
+              {copy.nextRain} +{hoursFromNow(field.times[nextRain])} h
+            </button>
+          ) : (
+            <span className="dry-hint">{copy.noRainHint}</span>
+          )}
+        </div>
+      ) : null}
+      <footer className="dock">
+        <div className="dock-row">
+          <ModelSwitch lang={lang} value={modelId} onChange={setModelId} />
+          <button
+            type="button"
+            className="essay-btn"
+            onClick={() => {
+              setEssayOpen(true);
+              setPlace(null);
+            }}
+          >
+            {copy.models}
+          </button>
+        </div>
+        {field ? (
+          <HourRail lang={lang} times={field.times} peaks={field.peaks} index={clamped} onChange={setTimeIndex} />
+        ) : null}
+        <p className="credit">
+          {copy[modelId]} · {model.agency} · {model.resolutionKm} km
+          {field ? (
+            <span>
+              {" "}
+              · {wetHours} {copy.withRain}
+            </span>
+          ) : null}
+          <span> · {copy.credit}</span>
+        </p>
+      </footer>
+      {place ? (
+        <PlaceSheet
+          lang={lang}
+          place={place}
+          forecast={forecast}
+          loading={forecastLoading}
+          modelName={copy[modelId]}
+          resolutionKm={model.resolutionKm}
+          onClose={() => setPlace(null)}
+        />
+      ) : null}
+      {essayOpen ? <ModelsEssay lang={lang} onClose={() => setEssayOpen(false)} /> : null}
+    </div>
+  );
+}
