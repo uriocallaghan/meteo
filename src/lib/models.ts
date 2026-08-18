@@ -1,5 +1,15 @@
 import type { Model, ModelId } from "./types";
 
+/**
+ * How to add a model:
+ * 1. Extend `ModelId` in `src/lib/types.ts`.
+ * 2. Add an entry here. For Open-Meteo, set `source: "open-meteo"` and `apiModel`
+ *    to the model id from https://open-meteo.com/en/docs (Weather models).
+ *    For a native grid, add a loader and branch in `fetchRainField`.
+ * 3. Put the id in `MODEL_ORDER` (map switcher).
+ * 4. Add short name + body copy in `src/copy.json` for ca/es/fr/en.
+ * 5. Add a live essay entry in `src/components/ModelsEssay.tsx`.
+ */
 export const MODELS: Record<ModelId, Model> = {
   arome: {
     id: "arome",
@@ -7,7 +17,7 @@ export const MODELS: Record<ModelId, Model> = {
     apiModel: "meteofrance_arome_france_hd",
     agency: "Météo-France",
     resolutionKm: 1.3,
-    forecastHours: 51,
+    forecastHours: 48,
   },
   meteocat: {
     id: "meteocat",
@@ -23,12 +33,28 @@ export const MODELS: Record<ModelId, Model> = {
     resolutionKm: 2.5,
     forecastHours: 48,
   },
+  arpege: {
+    id: "arpege",
+    source: "open-meteo",
+    apiModel: "meteofrance_arpege_europe",
+    agency: "Météo-France",
+    resolutionKm: 11,
+    forecastHours: 96,
+  },
   icon: {
     id: "icon",
     source: "open-meteo",
     apiModel: "icon_eu",
     agency: "DWD",
     resolutionKm: 7,
+    forecastHours: 120,
+  },
+  ukmo: {
+    id: "ukmo",
+    source: "open-meteo",
+    apiModel: "ukmo_global_deterministic_10km",
+    agency: "UK Met Office",
+    resolutionKm: 10,
     forecastHours: 120,
   },
   ifs: {
@@ -39,9 +65,17 @@ export const MODELS: Record<ModelId, Model> = {
     resolutionKm: 25,
     forecastHours: 168,
   },
+  gfs: {
+    id: "gfs",
+    source: "open-meteo",
+    apiModel: "gfs_seamless",
+    agency: "NOAA",
+    resolutionKm: 25,
+    forecastHours: 168,
+  },
 };
 
-export const MODEL_ORDER: ModelId[] = ["arome", "meteocat", "aemet", "icon", "ifs"];
+export const MODEL_ORDER: ModelId[] = ["arome", "meteocat", "aemet", "arpege", "icon", "ukmo", "ifs", "gfs"];
 
 export function isModelId(value: string): value is ModelId {
   return value in MODELS;

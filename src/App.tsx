@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isAbort } from "./lib/abort";
 import { fetchPointForecast, fetchRainField } from "./lib/api";
 import { RAIN_THRESHOLD } from "./lib/colors";
 import { LANGS, readLang, t } from "./lib/copy";
 import { forecastFromField, nextWetIndex, wetHourCount } from "./lib/field";
 import { isModelId, MODELS } from "./lib/models";
+import { enableOffline } from "./lib/offline";
 import { hoursFromNow, nearestTimeIndex } from "./lib/time";
 import { Clock } from "./components/Clock";
 import { HourRail } from "./components/HourRail";
@@ -33,6 +35,8 @@ export function App() {
   const [retry, setRetry] = useState(0);
   const cache = useRef(new Map<ModelId, RainField>());
   const dockRef = useRef<HTMLElement>(null);
+  const attempts = useRef(0);
+  const lastModel = useRef(modelId);
   const copy = t(lang);
   const model = MODELS[modelId];
 
@@ -46,6 +50,10 @@ export function App() {
   }, [modelId]);
 
   useEffect(() => {
+    if (lastModel.current !== modelId) {
+      lastModel.current = modelId;
+      attempts.current = 0;
+    }
     const cached = cache.current.get(modelId);
     if (cached) {
       setField(cached);
@@ -54,22 +62,41 @@ export function App() {
       return;
     }
     const ac = new AbortController();
+    let timer = 0;
+    const apply = (next: RainField) => {
+      if (ac.signal.aborted || next.times.length === 0) return;
+      cache.current.set(modelId, next);
+      setField(next);
+      setTimeIndex(nearestTimeIndex(next.times));
+      setStatus("ready");
+    };
     setStatus("loading");
     setField(null);
-    fetchRainField(MODELS[modelId], ac.signal)
+    fetchRainField(MODELS[modelId], ac.signal, apply)
       .then((next) => {
-        if (ac.signal.aborted) return;
-        cache.current.set(modelId, next);
-        setField(next);
-        setTimeIndex(nearestTimeIndex(next.times));
-        setStatus(next.times.length > 0 ? "ready" : "error");
+        apply(next);
+        if (!ac.signal.aborted && next.times.length === 0) setStatus("error");
       })
       .catch((error) => {
-        if (ac.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) return;
+        if (isAbort(error, ac.signal)) return;
+        if (attempts.current < 2) {
+          attempts.current += 1;
+          timer = window.setTimeout(() => setRetry((n) => n + 1), 700 * attempts.current);
+          return;
+        }
         setStatus("error");
       });
-    return () => ac.abort();
+    return () => {
+      window.clearTimeout(timer);
+      ac.abort();
+    };
   }, [modelId, retry]);
+
+  useEffect(() => {
+    if (status !== "ready") return;
+    const timer = window.setTimeout(() => enableOffline(), 3000);
+    return () => window.clearTimeout(timer);
+  }, [status]);
 
   useEffect(() => {
     if (!place) return;
@@ -91,8 +118,8 @@ export function App() {
         setForecast(next);
         setForecastLoading(false);
       })
-      .catch(() => {
-        if (ac.signal.aborted) return;
+      .catch((error) => {
+        if (isAbort(error, ac.signal)) return;
         setForecastLoading(false);
       });
     return () => ac.abort();

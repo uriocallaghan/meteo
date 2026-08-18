@@ -265,6 +265,7 @@ button {
   gap: 2px;
   display: flex;
   flex-wrap: wrap;
+  max-width: 42rem;
 }
 
 .model-switch button {

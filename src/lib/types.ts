@@ -1,5 +1,5 @@
 export type Lang = "ca" | "es" | "fr" | "en";
-export type ModelId = "arome" | "icon" | "ifs" | "meteocat" | "aemet";
+export type ModelId = "arome" | "meteocat" | "aemet" | "arpege" | "icon" | "ukmo" | "ifs" | "gfs";
 export type ModelSource = "open-meteo" | "meteocat" | "aemet";
 export type Region = "catalan" | "french" | "aragonese";
 

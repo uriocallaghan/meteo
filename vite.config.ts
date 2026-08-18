@@ -55,7 +55,8 @@ export default defineConfig({
             handler: "NetworkFirst",
             options: {
               cacheName: "forecast-json",
-              networkTimeoutSeconds: 8,
+              networkTimeoutSeconds: 20,
+              cacheableResponse: { statuses: [200] },
               expiration: { maxEntries: 64, maxAgeSeconds: 60 * 60 },
             },
           },
@@ -64,7 +65,8 @@ export default defineConfig({
             handler: "NetworkFirst",
             options: {
               cacheName: "native-models",
-              networkTimeoutSeconds: 12,
+              networkTimeoutSeconds: 20,
+              cacheableResponse: { statuses: [200] },
               expiration: { maxEntries: 128, maxAgeSeconds: 60 * 60 },
             },
           },
