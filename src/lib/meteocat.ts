@@ -1,6 +1,7 @@
+import { isAbort } from "./abort";
 import { packField } from "./field";
 import { FINE_GRID, gridPoints } from "./geo";
-import { parseGeotiff, sampleRaster } from "./geotiff";
+import { parseGeotiff, sampleRaster, type GeoRaster } from "./geotiff";
 import { mapPool } from "./pool";
 import type { RainField } from "./types";
 
@@ -58,11 +59,22 @@ export async function fetchMeteocatField(signal?: AbortSignal): Promise<RainFiel
   const hours = Array.from({ length: LAST_HOUR - FIRST_HOUR + 1 }, (_, i) => FIRST_HOUR + i);
   const points = gridPoints(FINE_GRID);
   const rasters = await mapPool(hours, 8, async (hour) => {
-    const res = await fetch(tiffUrl(cycle, hour), { signal });
-    if (!res.ok) throw new Error(`Meteocat ${res.status}`);
-    return parseGeotiff(await res.arrayBuffer());
+    try {
+      const res = await fetch(tiffUrl(cycle, hour), { signal });
+      if (!res.ok) return null;
+      return parseGeotiff(await res.arrayBuffer());
+    } catch (error) {
+      if (isAbort(error, signal)) throw error;
+      return null;
+    }
   });
-  const times = hours.map((hour) => new Date(run.getTime() + hour * 3600_000).toISOString());
-  const series = points.map((point) => rasters.map((raster) => sampleRaster(raster, point.lon, point.lat)));
+  const kept: { hour: number; raster: GeoRaster }[] = [];
+  hours.forEach((hour, i) => {
+    const raster = rasters[i];
+    if (raster) kept.push({ hour, raster });
+  });
+  if (kept.length < 8) throw new Error("Meteocat WRF is unavailable");
+  const times = kept.map((item) => new Date(run.getTime() + item.hour * 3600_000).toISOString());
+  const series = points.map((point) => kept.map((item) => sampleRaster(item.raster, point.lon, point.lat)));
   return packField(times, series, FINE_GRID);
 }

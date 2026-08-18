@@ -1,3 +1,4 @@
+import { isAbort } from "./abort";
 import { packField } from "./field";
 import { FINE_GRID, gridPoints } from "./geo";
 import { mapPool } from "./pool";
@@ -112,14 +113,25 @@ export async function fetchAemetField(signal?: AbortSignal): Promise<RainField> 
   const box = boundsBox(boundsRaw);
   const stops = parseLegend(legendJson);
   const images = await mapPool(timeline, 6, async ([, file]) => {
-    const res = await fetch(`${BASE}/modelo-harmonie/imagen-modelo/${PARAM}/${AMBITO}/${file}`, { signal });
-    if (!res.ok) throw new Error(`AEMET image ${res.status}`);
-    return decodePng(await res.arrayBuffer());
+    try {
+      const res = await fetch(`${BASE}/modelo-harmonie/imagen-modelo/${PARAM}/${AMBITO}/${file}`, { signal });
+      if (!res.ok) return null;
+      return decodePng(await res.arrayBuffer());
+    } catch (error) {
+      if (isAbort(error, signal)) throw error;
+      return null;
+    }
   });
+  const kept: { iso: string; image: ImageData }[] = [];
+  timeline.forEach(([iso], i) => {
+    const image = images[i];
+    if (image) kept.push({ iso, image });
+  });
+  if (kept.length < 6) throw new Error("AEMET images unavailable");
   const points = gridPoints(FINE_GRID);
-  const times = timeline.map(([iso]) => new Date(iso).toISOString());
+  const times = kept.map((item) => new Date(item.iso).toISOString());
   const series = points.map((point) =>
-    images.map((image) => samplePng(image, point.lon, point.lat, box, stops)),
+    kept.map((item) => samplePng(item.image, point.lon, point.lat, box, stops)),
   );
   return packField(times, series, FINE_GRID);
 }

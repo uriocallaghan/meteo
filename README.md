@@ -2,7 +2,9 @@
 
 Mapa de precipitació prevista al Pirineu català, francès i aragonès.
 
-Models en directe: **AROME HD**, **Meteocat WRF**, **AEMET HARMONIE-AROME**, **ICON-EU** i **ECMWF IFS**. AROME, ICON i IFS arriben via [Open-Meteo](https://open-meteo.com/); Meteocat i AEMET es llegeixen de les graelles públiques de precipitació de cada servei.
+Models en directe: **AROME HD**, **Meteocat WRF**, **AEMET HARMONIE**, **ARPEGE**, **ICON-EU**, **UKMO**, **ECMWF IFS** i **GFS**. AROME, ARPEGE, ICON, UKMO, IFS i GFS arriben via [Open-Meteo](https://open-meteo.com/); Meteocat i AEMET es llegeixen de les graelles públiques de precipitació de cada servei.
+
+Per afegir-ne un altre d’Open-Meteo: amplia `ModelId`, afegeix l’entrada a `src/lib/models.ts` (`apiModel` de la documentació d’Open-Meteo), posa’l a `MODEL_ORDER`, i afegeix el text a `src/copy.json` i a `ModelsEssay.tsx`.
 
 **URL:** [https://meteo.uriocallaghan.com](https://meteo.uriocallaghan.com)
 
