@@ -1,6 +1,6 @@
 import { isAbort } from "./abort";
-import { packField } from "./field";
-import { FINE_GRID, gridPoints } from "./geo";
+import { packFromSampler } from "./field";
+import { NATIVE_MAX_CELLS, gridForSpacing } from "./geo";
 import { mapPool } from "./pool";
 import type { RainField } from "./types";
 
@@ -128,10 +128,7 @@ export async function fetchAemetField(signal?: AbortSignal): Promise<RainField> 
     if (image) kept.push({ iso, image });
   });
   if (kept.length < 6) throw new Error("AEMET images unavailable");
-  const points = gridPoints(FINE_GRID);
   const times = kept.map((item) => new Date(item.iso).toISOString());
-  const series = points.map((point) =>
-    kept.map((item) => samplePng(item.image, point.lon, point.lat, box, stops)),
-  );
-  return packField(times, series, FINE_GRID);
+  const grid = gridForSpacing(2.5, NATIVE_MAX_CELLS);
+  return packFromSampler(times, grid, (t, lat, lon) => samplePng(kept[t].image, lon, lat, box, stops));
 }

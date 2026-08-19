@@ -118,23 +118,36 @@ export async function parseGeotiff(buffer: ArrayBuffer): Promise<GeoRaster> {
   return { width, height, west, north, scaleX, scaleY, values };
 }
 
-export function sampleRaster(raster: GeoRaster, lon: number, lat: number): number {
+function rasterValue(raster: GeoRaster, col: number, row: number): number {
+  const c = Math.min(Math.max(col, 0), raster.width - 1);
+  const r = Math.min(Math.max(row, 0), raster.height - 1);
+  const v = raster.values[r * raster.width + c];
+  return Number.isFinite(v) && v > 0 && v < 9000 ? v : 0;
+}
+
+function rasterXY(raster: GeoRaster, lon: number, lat: number): { x: number; y: number } | null {
   const x = (lon - raster.west) / raster.scaleX - 0.5;
   const y = (raster.north - lat) / raster.scaleY - 0.5;
-  if (x < -0.5 || y < -0.5 || x > raster.width - 0.5 || y > raster.height - 0.5) return 0;
-  const x0 = Math.floor(x);
-  const y0 = Math.floor(y);
+  if (x < -0.5 || y < -0.5 || x > raster.width - 0.5 || y > raster.height - 0.5) return null;
+  return { x, y };
+}
+
+export function sampleRasterNearest(raster: GeoRaster, lon: number, lat: number): number {
+  const xy = rasterXY(raster, lon, lat);
+  if (!xy) return 0;
+  return rasterValue(raster, Math.round(xy.x), Math.round(xy.y));
+}
+
+export function sampleRaster(raster: GeoRaster, lon: number, lat: number): number {
+  const xy = rasterXY(raster, lon, lat);
+  if (!xy) return 0;
+  const x0 = Math.floor(xy.x);
+  const y0 = Math.floor(xy.y);
   const x1 = Math.min(x0 + 1, raster.width - 1);
   const y1 = Math.min(y0 + 1, raster.height - 1);
-  const tx = x - x0;
-  const ty = y - y0;
-  const at = (col: number, row: number) => {
-    const c = Math.min(Math.max(col, 0), raster.width - 1);
-    const r = Math.min(Math.max(row, 0), raster.height - 1);
-    const v = raster.values[r * raster.width + c];
-    return Number.isFinite(v) && v > 0 && v < 9000 ? v : 0;
-  };
-  const top = at(x0, y0) * (1 - tx) + at(x1, y0) * tx;
-  const bottom = at(x0, y1) * (1 - tx) + at(x1, y1) * tx;
+  const tx = xy.x - x0;
+  const ty = xy.y - y0;
+  const top = rasterValue(raster, x0, y0) * (1 - tx) + rasterValue(raster, x1, y0) * tx;
+  const bottom = rasterValue(raster, x0, y1) * (1 - tx) + rasterValue(raster, x1, y1) * tx;
   return Math.max(0, top * (1 - ty) + bottom * ty);
 }

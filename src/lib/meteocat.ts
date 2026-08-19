@@ -1,7 +1,7 @@
 import { isAbort } from "./abort";
-import { packField } from "./field";
-import { FINE_GRID, gridPoints } from "./geo";
-import { parseGeotiff, sampleRaster, type GeoRaster } from "./geotiff";
+import { packFromSampler } from "./field";
+import { NATIVE_MAX_CELLS, gridForSpacing } from "./geo";
+import { parseGeotiff, sampleRasterNearest, type GeoRaster } from "./geotiff";
 import { mapPool } from "./pool";
 import type { RainField } from "./types";
 
@@ -57,7 +57,6 @@ async function latestCycle(signal?: AbortSignal): Promise<{ cycle: "00" | "12"; 
 export async function fetchMeteocatField(signal?: AbortSignal): Promise<RainField> {
   const { cycle, run } = await latestCycle(signal);
   const hours = Array.from({ length: LAST_HOUR - FIRST_HOUR + 1 }, (_, i) => FIRST_HOUR + i);
-  const points = gridPoints(FINE_GRID);
   const rasters = await mapPool(hours, 8, async (hour) => {
     try {
       const res = await fetch(tiffUrl(cycle, hour), { signal });
@@ -75,6 +74,6 @@ export async function fetchMeteocatField(signal?: AbortSignal): Promise<RainFiel
   });
   if (kept.length < 8) throw new Error("Meteocat WRF is unavailable");
   const times = kept.map((item) => new Date(run.getTime() + item.hour * 3600_000).toISOString());
-  const series = points.map((point) => kept.map((item) => sampleRaster(item.raster, point.lon, point.lat)));
-  return packField(times, series, FINE_GRID);
+  const grid = gridForSpacing(3, NATIVE_MAX_CELLS);
+  return packFromSampler(times, grid, (t, lat, lon) => sampleRasterNearest(kept[t].raster, lon, lat));
 }

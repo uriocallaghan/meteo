@@ -1,5 +1,5 @@
 import { colorForMm, RAIN_THRESHOLD } from "./colors";
-import { BOUNDS, FINE_GRID } from "./geo";
+import { BOUNDS, FINE_GRID, cellLatLon } from "./geo";
 import type { Grid, PointForecast, RainField } from "./types";
 
 export function packField(times: string[], series: number[][], grid: Grid = FINE_GRID): RainField {
@@ -37,17 +37,40 @@ export function packField(times: string[], series: number[][], grid: Grid = FINE
   };
 }
 
+export function packFromSampler(
+  times: string[],
+  grid: Grid,
+  sample: (timeIndex: number, lat: number, lon: number) => number,
+): RainField {
+  const n = grid.cols * grid.rows;
+  const values = new Float32Array(times.length * n);
+  const peaks = new Float32Array(times.length);
+  for (let t = 0; t < times.length; t += 1) {
+    let peak = 0;
+    const offset = t * n;
+    for (let row = 0; row < grid.rows; row += 1) {
+      for (let col = 0; col < grid.cols; col += 1) {
+        const { lat, lon } = cellLatLon(grid, col, row);
+        const raw = sample(t, lat, lon);
+        const v = typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? raw : 0;
+        values[offset + row * grid.cols + col] = v;
+        if (v > peak) peak = v;
+      }
+    }
+    peaks[t] = peak;
+  }
+  return { cols: grid.cols, rows: grid.rows, times, values, peaks };
+}
+
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
 }
 
-function cubic(a: number, b: number, c: number, d: number, t: number): number {
-  const t2 = t * t;
-  const t3 = t2 * t;
-  return 0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3);
-}
-
-function sampleBicubic(
+/**
+ * Bilinear inside wet areas; nearest-neighbour on the wet/dry edge so rain
+ * does not bleed into dry cells (the old bicubic path painted 18 km blobs).
+ */
+export function samplePrecip(
   at: (col: number, row: number) => number,
   cols: number,
   rows: number,
@@ -56,16 +79,28 @@ function sampleBicubic(
 ): number {
   const col = Math.floor(x);
   const row = Math.floor(y);
+  const x0 = clamp(col, 0, cols - 1);
+  const y0 = clamp(row, 0, rows - 1);
+  const x1 = clamp(col + 1, 0, cols - 1);
+  const y1 = clamp(row + 1, 0, rows - 1);
+  const a = at(x0, y0);
+  const b = at(x1, y0);
+  const c = at(x0, y1);
+  const d = at(x1, y1);
+  const wet =
+    (a >= RAIN_THRESHOLD ? 1 : 0) +
+    (b >= RAIN_THRESHOLD ? 1 : 0) +
+    (c >= RAIN_THRESHOLD ? 1 : 0) +
+    (d >= RAIN_THRESHOLD ? 1 : 0);
+  if (wet === 0) return 0;
   const tx = x - col;
   const ty = y - row;
-  const cx = (d: number) => clamp(col + d, 0, cols - 1);
-  const cy = (d: number) => clamp(row + d, 0, rows - 1);
-  const rowsSample: number[] = [];
-  for (let j = -1; j <= 2; j += 1) {
-    const r = cy(j);
-    rowsSample.push(cubic(at(cx(-1), r), at(cx(0), r), at(cx(1), r), at(cx(2), r), tx));
+  if (wet <= 2) {
+    return (tx < 0.5 ? (ty < 0.5 ? a : c) : ty < 0.5 ? b : d);
   }
-  return Math.max(0, cubic(rowsSample[0], rowsSample[1], rowsSample[2], rowsSample[3], ty));
+  const top = a * (1 - tx) + b * tx;
+  const bottom = c * (1 - tx) + d * tx;
+  return Math.max(0, top * (1 - ty) + bottom * ty);
 }
 
 export function nextWetIndex(field: RainField, from: number): number {
@@ -91,7 +126,7 @@ export function sampleFieldSeries(field: RainField, lat: number, lon: number): n
   for (let t = 0; t < field.times.length; t += 1) {
     const offset = t * field.cols * field.rows;
     const at = (col: number, row: number) => field.values[offset + row * field.cols + col] ?? 0;
-    out[t] = Math.max(0, sampleBicubic(at, field.cols, field.rows, gx, gy));
+    out[t] = samplePrecip(at, field.cols, field.rows, gx, gy);
   }
   return out;
 }
@@ -134,7 +169,7 @@ export function paintField(canvas: HTMLCanvasElement, field: RainField | null, t
     for (let x = 0; x < width; x += 1) {
       const u = (x + 0.5) / width;
       const gx = u * (field.cols - 1);
-      const mm = sampleBicubic(at, field.cols, field.rows, gx, gy);
+      const mm = samplePrecip(at, field.cols, field.rows, gx, gy);
       if (mm < RAIN_THRESHOLD) continue;
       const [r, g, b, a] = colorForMm(mm);
       if (a === 0) continue;
