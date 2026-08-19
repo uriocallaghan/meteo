@@ -20,7 +20,7 @@ jobs:
           NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
         run: |
           if [ -z "$NETLIFY_AUTH_TOKEN" ]; then
-            echo "NETLIFY_AUTH_TOKEN missing. If the Netlify GitHub app is linked to main, that deploy is the production publish."
-            exit 0
+            echo "::error::NETLIFY_AUTH_TOKEN is missing. Add a Netlify personal access token as a GitHub Actions secret so main always deploys to meteo-uriocallaghan."
+            exit 1
           fi
           npx netlify-cli deploy --prod --dir=dist --site meteo-uriocallaghan --auth "$NETLIFY_AUTH_TOKEN"
