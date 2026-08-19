@@ -24,8 +24,27 @@ export const DEFAULT_ZOOM = 7.4;
 export const MIN_ZOOM = 6.4;
 export const MAX_ZOOM = 12.5;
 
-export const FINE_GRID: Grid = { cols: 32, rows: 17 };
+const MID_LAT = (BOUNDS.south + BOUNDS.north) / 2;
+const KM_PER_DEG_LAT = 110.57;
+const KM_PER_DEG_LON = 111.32 * Math.cos((MID_LAT * Math.PI) / 180);
+
+export const MAP_SPAN_KM = {
+  width: (BOUNDS.east - BOUNDS.west) * KM_PER_DEG_LON,
+  height: (BOUNDS.north - BOUNDS.south) * KM_PER_DEG_LAT,
+};
+
+/** First paint: one Open-Meteo request, coarse shape. */
 export const COARSE_GRID: Grid = { cols: 16, rows: 9 };
+/** Fallback if a model has no resolution metadata. */
+export const FINE_GRID: Grid = { cols: 32, rows: 17 };
+
+/**
+ * Open-Meteo allows 1000 locations per call, but nginx 414s around ~8 KB URLs.
+ * 640 points at 2-decimal lat/lon stays safely under that ceiling.
+ */
+export const OPEN_METEO_BATCH = 640;
+export const OPEN_METEO_MAX_CELLS = 8000;
+export const NATIVE_MAX_CELLS = 36_000;
 
 export const RIDGE: [number, number][] = [
   [-1.72, 43.28],
@@ -43,13 +62,36 @@ export const RIDGE: [number, number][] = [
   [3.1, 42.44],
 ];
 
+export function gridForSpacing(km: number, maxCells: number): Grid {
+  const step = Math.max(km, 0.4);
+  let cols = Math.max(2, Math.round(MAP_SPAN_KM.width / step) + 1);
+  let rows = Math.max(2, Math.round(MAP_SPAN_KM.height / step) + 1);
+  const cells = cols * rows;
+  if (cells > maxCells) {
+    const scale = Math.sqrt(maxCells / cells);
+    cols = Math.max(2, Math.round(cols * scale));
+    rows = Math.max(2, Math.round(rows * scale));
+  }
+  return { cols, rows };
+}
+
+export function gridSpacingKm(grid: Grid): number {
+  const colKm = MAP_SPAN_KM.width / Math.max(1, grid.cols - 1);
+  const rowKm = MAP_SPAN_KM.height / Math.max(1, grid.rows - 1);
+  return (colKm + rowKm) / 2;
+}
+
+export function cellLatLon(grid: Grid, col: number, row: number): { lat: number; lon: number } {
+  const lat = BOUNDS.south + (row / Math.max(1, grid.rows - 1)) * (BOUNDS.north - BOUNDS.south);
+  const lon = BOUNDS.west + (col / Math.max(1, grid.cols - 1)) * (BOUNDS.east - BOUNDS.west);
+  return { lat, lon };
+}
+
 export function gridPoints(grid: Grid = FINE_GRID): { lat: number; lon: number }[] {
   const points: { lat: number; lon: number }[] = [];
   for (let row = 0; row < grid.rows; row += 1) {
-    const lat = BOUNDS.south + (row / (grid.rows - 1)) * (BOUNDS.north - BOUNDS.south);
     for (let col = 0; col < grid.cols; col += 1) {
-      const lon = BOUNDS.west + (col / (grid.cols - 1)) * (BOUNDS.east - BOUNDS.west);
-      points.push({ lat, lon });
+      points.push(cellLatLon(grid, col, row));
     }
   }
   return points;

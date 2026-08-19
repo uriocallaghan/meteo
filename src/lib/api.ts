@@ -1,13 +1,18 @@
 import { isAbort, wait } from "./abort";
 import { fetchAemetField } from "./aemet";
-import { COARSE_GRID, FINE_GRID, gridPoints } from "./geo";
+import {
+  COARSE_GRID,
+  OPEN_METEO_BATCH,
+  OPEN_METEO_MAX_CELLS,
+  gridForSpacing,
+  gridPoints,
+} from "./geo";
 import { packField } from "./field";
 import { fetchMeteocatField } from "./meteocat";
 import { mapPool } from "./pool";
 import type { Grid, Model, PointForecast, RainField } from "./types";
 
 const FORECAST_URL = "https://api.open-meteo.com/v1/forecast";
-const BATCH_SIZE = 96;
 const BATCH_CONCURRENCY = 3;
 const BATCH_ATTEMPTS = 3;
 
@@ -59,6 +64,8 @@ export async function fetchPointForecast(
   url.searchParams.set("models", model.apiModel);
   url.searchParams.set("forecast_hours", String(Math.min(model.forecastHours, 48)));
   url.searchParams.set("timezone", "Europe/Madrid");
+  url.searchParams.set("cell_selection", "nearest");
+  url.searchParams.set("elevation", "nan");
   let last: unknown;
   for (let attempt = 0; attempt < BATCH_ATTEMPTS; attempt += 1) {
     try {
@@ -96,6 +103,8 @@ async function fetchChunk(
     `models=${model.apiModel}`,
     `forecast_hours=${model.forecastHours}`,
     "timezone=UTC",
+    "cell_selection=nearest",
+    "elevation=nan",
   ].join("&")}`;
   const res = await fetch(url, { signal });
   if (!res.ok) throw new Error(`Field ${res.status}`);
@@ -112,10 +121,10 @@ async function fetchChunk(
 
 async function fetchField(model: Model, grid: Grid, signal?: AbortSignal): Promise<RainField> {
   const points = gridPoints(grid);
-  const batches = chunk(points, BATCH_SIZE);
+  const batches = chunk(points, OPEN_METEO_BATCH);
   const rows = new Array<OpenMeteoResponse>(points.length);
   await mapPool(batches, BATCH_CONCURRENCY, async (batch, batchIndex) => {
-    const offset = batchIndex * BATCH_SIZE;
+    const offset = batchIndex * OPEN_METEO_BATCH;
     let last: unknown;
     for (let attempt = 0; attempt < BATCH_ATTEMPTS; attempt += 1) {
       try {
@@ -139,6 +148,10 @@ async function fetchField(model: Model, grid: Grid, signal?: AbortSignal): Promi
   );
 }
 
+export function openMeteoGrid(model: Model): Grid {
+  return gridForSpacing(model.resolutionKm, OPEN_METEO_MAX_CELLS);
+}
+
 export async function fetchRainField(
   model: Model,
   signal?: AbortSignal,
@@ -146,11 +159,15 @@ export async function fetchRainField(
 ): Promise<RainField> {
   if (model.source === "meteocat") return fetchMeteocatField(signal);
   if (model.source === "aemet") return fetchAemetField(signal);
+  const fine = openMeteoGrid(model);
+  if (fine.cols * fine.rows <= OPEN_METEO_BATCH) {
+    return fetchField(model, fine, signal);
+  }
   const coarse = await fetchField(model, COARSE_GRID, signal);
   if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
   onPartial?.(coarse);
   try {
-    return await fetchField(model, FINE_GRID, signal);
+    return await fetchField(model, fine, signal);
   } catch (error) {
     if (isAbort(error, signal)) throw error;
     return coarse;

@@ -1,0 +1,25 @@
+---
+description: Always deploy Meteo Pirineu to Netlify production after shipping
+alwaysApply: true
+---
+
+# Always deploy
+
+After committing app changes, publish them. A PR or feature branch is not done until production has the new build.
+
+Production:
+
+- Netlify site: `meteo-uriocallaghan`
+- https://meteo-uriocallaghan.netlify.app
+- https://meteo.uriocallaghan.com (CNAME to the Netlify site)
+
+How:
+
+1. Fast-forward `main` to the working branch and `git push origin main`. Production tracks `main`.
+2. Deploy the `dist` folder:
+   - `npm run build`
+   - If logged in or `NETLIFY_AUTH_TOKEN` is set: `npx netlify-cli deploy --prod --dir=dist --site meteo-uriocallaghan`
+   - Otherwise `netlify login --request "Deploy Meteo Pirineu production"` and poll `--check`, then deploy.
+3. Confirm the live HTML references a new `assets/index-*.js` hash on https://meteo-uriocallaghan.netlify.app/
+
+Do not skip this because a PR already exists.

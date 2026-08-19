@@ -19,7 +19,7 @@ npm run dev
 
 ## Publicació (Netlify)
 
-El build queda definit a `netlify.toml`: `npm run build` → carpeta `dist`.
+Cada canvi del mapa es publica: s’actualitza `main` i es fa deploy a producció (site `meteo-uriocallaghan`). El build queda definit a `netlify.toml`: `npm run build` → carpeta `dist`.
 
 Per enllaçar el domini personalitzat:
 

@@ -56,7 +56,7 @@
     "retry": "Torna-ho a provar",
     "horizon": "abast",
     "withRain": "h amb pluja",
-    "sampling": "El mapa mostra el camp del model remostrejat a uns 18 km, prou per veure on plou; el detall de vall el dona el model, no el mapa."
+    "sampling": "El mapa pinta la graella del model, no una taca suavitzada. Meteocat i AEMET es veuen a resolució nativa (3 i 2,5 km); AROME HD, a uns 5 km — el màxim de l’API de punts — sense l’interpolació cúbica que inflava els núvols."
   },
   "es": {
     "brand": "Meteo",
@@ -115,7 +115,7 @@
     "retry": "Reintentar",
     "horizon": "alcance",
     "withRain": "h con lluvia",
-    "sampling": "El mapa muestra el campo del modelo remuestreado a unos 18 km, suficiente para ver dónde llueve; el detalle de valle lo da el modelo, no el mapa."
+    "sampling": "El mapa pinta la malla del modelo, no una mancha suavizada. Meteocat y AEMET se ven a resolución nativa (3 y 2,5 km); AROME HD, a unos 5 km — el máximo de la API de puntos — sin la interpolación cúbica que inflaba las nubes."
   },
   "fr": {
     "brand": "Meteo",
@@ -174,7 +174,7 @@
     "retry": "Réessayer",
     "horizon": "échéance",
     "withRain": "h de pluie",
-    "sampling": "La carte affiche le champ du modèle rééchantillonné à environ 18 km, assez pour voir où il pleut ; le détail de vallée vient du modèle, pas de la carte."
+    "sampling": "La carte dessine la grille du modèle, pas une tache lissée. Meteocat et AEMET apparaissent à résolution native (3 et 2,5 km) ; AROME HD, à environ 5 km — le maximum de l’API par points — sans l’interpolation cubique qui gonflait les nuages."
   },
   "en": {
     "brand": "Meteo",
@@ -233,6 +233,6 @@
     "retry": "Retry",
     "horizon": "range",
     "withRain": "h with rain",
-    "sampling": "The map draws the model field resampled to about 18 km, enough to see where it rains; valley detail comes from the model, not from the map."
+    "sampling": "The map draws the model grid, not a smoothed blob. Meteocat and AEMET are shown at native resolution (3 and 2.5 km); AROME HD at about 5 km — the point API’s ceiling — without the cubic interpolation that inflated the clouds."
   }
 }

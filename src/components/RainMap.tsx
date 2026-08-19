@@ -141,8 +141,8 @@ export function RainMap({ field, timeIndex, onSelect }: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   if (!canvasRef.current) {
     const canvas = document.createElement("canvas");
-    canvas.width = 760;
-    canvas.height = 356;
+    canvas.width = 1280;
+    canvas.height = 600;
     canvasRef.current = canvas;
   }
 
