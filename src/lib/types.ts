@@ -27,12 +27,15 @@ export type Grid = {
   rows: number;
 };
 
-export type RainField = {
+/** Packed model grid: rain in mm, cloud as 0–1 fraction. Same layout for both. */
+export type WeatherField = {
   cols: number;
   rows: number;
   times: string[];
-  values: Float32Array;
-  peaks: Float32Array;
+  rain: Float32Array;
+  rainPeaks: Float32Array;
+  cloud: Float32Array;
+  cloudPeaks: Float32Array;
 };
 
 export type PointForecast = {

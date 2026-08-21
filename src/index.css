@@ -181,11 +181,19 @@ button {
   display:block
 }
 
+.legend-label-rain {
+  margin-top:8px
+}
+
 .legend-bar {
   border:1px solid var(--line);
   grid-template-columns:repeat(7,1fr);
   height:8px;
   display:grid
+}
+
+.legend-bar-cloud {
+  grid-template-columns:repeat(5,1fr)
 }
 
 .legend-bar i {
@@ -200,6 +208,10 @@ button {
   margin-top:3px;
   font-size:9.5px;
   display:grid
+}
+
+.legend-stops-cloud {
+  grid-template-columns:repeat(5,1fr)
 }
 
 .legend-stops span {

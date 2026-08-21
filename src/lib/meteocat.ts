@@ -1,21 +1,22 @@
 import { isAbort } from "./abort";
-import { packFromSampler } from "./field";
-import { NATIVE_MAX_CELLS, gridForSpacing } from "./geo";
+import { packWeather } from "./field";
+import { NATIVE_MAX_CELLS, gridForDegrees } from "./geo";
 import { parseGeotiff, sampleRasterNearest, type GeoRaster } from "./geotiff";
 import { mapPool } from "./pool";
-import type { RainField } from "./types";
+import type { WeatherField } from "./types";
 
 const BASE = "/proxy/meteocat";
 const MODEL = "WRF03";
 const FIRST_HOUR = 1;
 const LAST_HOUR = 72;
+const DEG = 0.025;
 
 function hourName(hour: number): string {
   return hour < 10 ? `0${hour}` : String(hour);
 }
 
-function tiffUrl(cycle: "00" | "12", hour: number): string {
-  return `${BASE}/${MODEL}/${cycle}h/prec/sfc/${hourName(hour)}.tiff`;
+function tiffUrl(cycle: "00" | "12", variable: "prec" | "cloud", hour: number): string {
+  return `${BASE}/${MODEL}/${cycle}h/${variable}/sfc/${hourName(hour)}.tiff`;
 }
 
 function runStart(cycle: "00" | "12", modified: Date): Date {
@@ -30,7 +31,7 @@ async function probeCycle(
   cycle: "00" | "12",
   signal?: AbortSignal,
 ): Promise<{ cycle: "00" | "12"; modified: Date } | null> {
-  const res = await fetch(tiffUrl(cycle, FIRST_HOUR), { signal });
+  const res = await fetch(tiffUrl(cycle, "prec", FIRST_HOUR), { signal });
   if (!res.ok) return null;
   await res.arrayBuffer();
   const raw = res.headers.get("last-modified");
@@ -54,26 +55,46 @@ async function latestCycle(signal?: AbortSignal): Promise<{ cycle: "00" | "12"; 
   return { cycle: best.cycle, run: runStart(best.cycle, best.modified) };
 }
 
-export async function fetchMeteocatField(signal?: AbortSignal): Promise<RainField> {
+async function loadTiff(
+  cycle: "00" | "12",
+  variable: "prec" | "cloud",
+  hour: number,
+  signal?: AbortSignal,
+): Promise<GeoRaster | null> {
+  try {
+    const res = await fetch(tiffUrl(cycle, variable, hour), { signal });
+    if (!res.ok) return null;
+    return parseGeotiff(await res.arrayBuffer());
+  } catch (error) {
+    if (isAbort(error, signal)) throw error;
+    return null;
+  }
+}
+
+export async function fetchMeteocatField(signal?: AbortSignal): Promise<WeatherField> {
   const { cycle, run } = await latestCycle(signal);
   const hours = Array.from({ length: LAST_HOUR - FIRST_HOUR + 1 }, (_, i) => FIRST_HOUR + i);
-  const rasters = await mapPool(hours, 8, async (hour) => {
-    try {
-      const res = await fetch(tiffUrl(cycle, hour), { signal });
-      if (!res.ok) return null;
-      return parseGeotiff(await res.arrayBuffer());
-    } catch (error) {
-      if (isAbort(error, signal)) throw error;
-      return null;
-    }
+  const frames = await mapPool(hours, 8, async (hour) => {
+    const [prec, cloud] = await Promise.all([
+      loadTiff(cycle, "prec", hour, signal),
+      loadTiff(cycle, "cloud", hour, signal),
+    ]);
+    if (!prec) return null;
+    return { hour, prec, cloud };
   });
-  const kept: { hour: number; raster: GeoRaster }[] = [];
-  hours.forEach((hour, i) => {
-    const raster = rasters[i];
-    if (raster) kept.push({ hour, raster });
-  });
+  const kept = frames.filter((frame): frame is { hour: number; prec: GeoRaster; cloud: GeoRaster | null } => frame !== null);
   if (kept.length < 8) throw new Error("Meteocat WRF is unavailable");
   const times = kept.map((item) => new Date(run.getTime() + item.hour * 3600_000).toISOString());
-  const grid = gridForSpacing(3, NATIVE_MAX_CELLS);
-  return packFromSampler(times, grid, (t, lat, lon) => sampleRasterNearest(kept[t].raster, lon, lat));
+  const native = kept[0].prec;
+  const grid = gridForDegrees(native.scaleX || DEG, native.scaleY || DEG, NATIVE_MAX_CELLS);
+  return packWeather(
+    times,
+    grid,
+    (t, lat, lon) => sampleRasterNearest(kept[t].prec, lon, lat),
+    (t, lat, lon) => {
+      const raster = kept[t].cloud;
+      if (!raster) return 0;
+      return Math.min(1, sampleRasterNearest(raster, lon, lat));
+    },
+  );
 }

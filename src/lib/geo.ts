@@ -62,17 +62,36 @@ export const RIDGE: [number, number][] = [
   [3.1, 42.44],
 ];
 
-export function gridForSpacing(km: number, maxCells: number): Grid {
-  const step = Math.max(km, 0.4);
-  let cols = Math.max(2, Math.round(MAP_SPAN_KM.width / step) + 1);
-  let rows = Math.max(2, Math.round(MAP_SPAN_KM.height / step) + 1);
-  const cells = cols * rows;
+function capGrid(cols: number, rows: number, maxCells: number): Grid {
+  let c = Math.max(2, cols);
+  let r = Math.max(2, rows);
+  const cells = c * r;
   if (cells > maxCells) {
     const scale = Math.sqrt(maxCells / cells);
-    cols = Math.max(2, Math.round(cols * scale));
-    rows = Math.max(2, Math.round(rows * scale));
+    c = Math.max(2, Math.round(c * scale));
+    r = Math.max(2, Math.round(r * scale));
   }
-  return { cols, rows };
+  return { cols: c, rows: r };
+}
+
+export function gridForSpacing(km: number, maxCells: number): Grid {
+  const step = Math.max(km, 0.4);
+  return capGrid(
+    Math.round(MAP_SPAN_KM.width / step) + 1,
+    Math.round(MAP_SPAN_KM.height / step) + 1,
+    maxCells,
+  );
+}
+
+/** Pack onto a lon/lat grid that matches a native raster’s pixel size. */
+export function gridForDegrees(stepLon: number, stepLat: number, maxCells: number): Grid {
+  const dLon = Math.max(stepLon, 1e-4);
+  const dLat = Math.max(stepLat, 1e-4);
+  return capGrid(
+    Math.round((BOUNDS.east - BOUNDS.west) / dLon) + 1,
+    Math.round((BOUNDS.north - BOUNDS.south) / dLat) + 1,
+    maxCells,
+  );
 }
 
 export function gridSpacingKm(grid: Grid): number {

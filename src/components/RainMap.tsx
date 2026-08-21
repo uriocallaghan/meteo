@@ -14,7 +14,7 @@ import {
 } from "../lib/geo";
 import { firstSymbolLayerId, loadPaperStyle } from "../lib/mapStyle";
 import { PLACES, regionAt } from "../lib/places";
-import type { Place, RainField } from "../lib/types";
+import type { Place, WeatherField } from "../lib/types";
 
 const RAIN = "rain";
 const RAIN_LAYER = "rain-layer";
@@ -47,7 +47,7 @@ function addRain(map: maplibregl.Map, canvas: HTMLCanvasElement, beforeId?: stri
       id: RAIN_LAYER,
       type: "raster",
       source: RAIN,
-      paint: { "raster-opacity": 1, "raster-fade-duration": 0, "raster-resampling": "linear" },
+      paint: { "raster-opacity": 1, "raster-fade-duration": 0, "raster-resampling": "nearest" },
     },
     beforeId,
   );
@@ -127,7 +127,7 @@ function placeFromFeature(feature: maplibregl.GeoJSONFeature): Place | null {
 }
 
 type Props = {
-  field: RainField | null;
+  field: WeatherField | null;
   timeIndex: number;
   onSelect: (place: Place) => void;
 };
@@ -141,8 +141,8 @@ export function RainMap({ field, timeIndex, onSelect }: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   if (!canvasRef.current) {
     const canvas = document.createElement("canvas");
-    canvas.width = 1280;
-    canvas.height = 600;
+    canvas.width = 2560;
+    canvas.height = 1200;
     canvasRef.current = canvas;
   }
 
@@ -223,7 +223,7 @@ export function RainMap({ field, timeIndex, onSelect }: Props) {
   useEffect(() => {
     const painted = paintField(canvasRef.current!, field, timeIndex);
     const container = containerRef.current;
-    if (container) container.dataset.overlay = painted ? "rain" : "none";
+    if (container) container.dataset.overlay = painted ? "weather" : "none";
     const map = mapRef.current;
     if (map && readyRef.current) refreshRain(map);
   }, [field, timeIndex]);

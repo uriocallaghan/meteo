@@ -62,7 +62,7 @@ export function ModelsEssay({
         );
       })}
       <article>
-        <p className="essay-flag">{copy.mm}</p>
+        <p className="essay-flag">{copy.clouds}</p>
         <h3>{copy.precip}</h3>
         <p>{copy.sampling}</p>
       </article>

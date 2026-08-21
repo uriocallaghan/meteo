@@ -25,7 +25,7 @@ export default defineConfig({
       manifest: {
         name: "Meteo Pirineu",
         short_name: "Meteo",
-        description: "Hourly precipitation over the Catalan, French and Aragonese Pyrenees.",
+        description: "Hourly clouds and precipitation over the Catalan, French and Aragonese Pyrenees.",
         start_url: "/",
         display: "standalone",
         background_color: "#ede6d6",

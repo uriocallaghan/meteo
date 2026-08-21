@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isAbort } from "./lib/abort";
-import { fetchPointForecast, fetchRainField } from "./lib/api";
+import { fetchPointForecast, fetchWeatherField } from "./lib/api";
 import { RAIN_THRESHOLD } from "./lib/colors";
 import { LANGS, readLang, t } from "./lib/copy";
 import { forecastFromField, nextWetIndex, wetHourCount } from "./lib/field";
@@ -15,7 +15,7 @@ import { ModelsEssay } from "./components/ModelsEssay";
 import { ModelSwitch } from "./components/ModelSwitch";
 import { PlaceSheet } from "./components/PlaceSheet";
 import { RainMap } from "./components/RainMap";
-import type { Lang, ModelId, Place, PointForecast, RainField } from "./lib/types";
+import type { Lang, ModelId, Place, PointForecast, WeatherField } from "./lib/types";
 
 function readModel(): ModelId {
   const stored = localStorage.getItem("meteo-model");
@@ -25,7 +25,7 @@ function readModel(): ModelId {
 export function App() {
   const [lang, setLang] = useState<Lang>(readLang);
   const [modelId, setModelId] = useState<ModelId>(readModel);
-  const [field, setField] = useState<RainField | null>(null);
+  const [field, setField] = useState<WeatherField | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [timeIndex, setTimeIndex] = useState(0);
   const [place, setPlace] = useState<Place | null>(null);
@@ -33,7 +33,7 @@ export function App() {
   const [forecastLoading, setForecastLoading] = useState(false);
   const [essayOpen, setEssayOpen] = useState(false);
   const [retry, setRetry] = useState(0);
-  const cache = useRef(new Map<ModelId, RainField>());
+  const cache = useRef(new Map<ModelId, WeatherField>());
   const dockRef = useRef<HTMLElement>(null);
   const attempts = useRef(0);
   const lastModel = useRef(modelId);
@@ -63,7 +63,7 @@ export function App() {
     }
     const ac = new AbortController();
     let timer = 0;
-    const apply = (next: RainField) => {
+    const apply = (next: WeatherField) => {
       if (ac.signal.aborted || next.times.length === 0) return;
       cache.current.set(modelId, next);
       setField(next);
@@ -72,7 +72,7 @@ export function App() {
     };
     setStatus("loading");
     setField(null);
-    fetchRainField(MODELS[modelId], ac.signal, apply)
+    fetchWeatherField(MODELS[modelId], ac.signal, apply)
       .then((next) => {
         apply(next);
         if (!ac.signal.aborted && next.times.length === 0) setStatus("error");
@@ -140,7 +140,7 @@ export function App() {
 
   const clamped = field ? Math.min(Math.max(timeIndex, 0), Math.max(0, field.times.length - 1)) : 0;
   const iso = field?.times[clamped] ?? new Date().toISOString();
-  const peak = field ? field.peaks[clamped] : 0;
+  const peak = field ? field.rainPeaks[clamped] : 0;
   const hourCount = field?.times.length ?? 0;
   const wetHours = useMemo(() => (field ? wetHourCount(field) : 0), [field]);
   const nextRain = useMemo(
@@ -251,7 +251,7 @@ export function App() {
           </div>
         </div>
         {field ? (
-          <HourRail lang={lang} times={field.times} peaks={field.peaks} index={clamped} onChange={stepHour} />
+          <HourRail lang={lang} times={field.times} peaks={field.rainPeaks} index={clamped} onChange={stepHour} />
         ) : null}
         <p className="credit">
           {copy[modelId]} · {model.agency} · {model.resolutionKm} km

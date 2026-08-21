@@ -7,10 +7,10 @@ import {
   gridForSpacing,
   gridPoints,
 } from "./geo";
-import { packField } from "./field";
+import { packWeatherFromSeries } from "./field";
 import { fetchMeteocatField } from "./meteocat";
 import { mapPool } from "./pool";
-import type { Grid, Model, PointForecast, RainField } from "./types";
+import type { Grid, Model, PointForecast, WeatherField } from "./types";
 
 const FORECAST_URL = "https://api.open-meteo.com/v1/forecast";
 const BATCH_CONCURRENCY = 3;
@@ -33,6 +33,7 @@ export function toIsoTimes(times: string[]): string[] {
 type OpenMeteoHourly = {
   time?: string[];
   precipitation?: number[];
+  cloud_cover?: number[];
   snowfall?: number[];
   temperature_2m?: number[];
   weather_code?: number[];
@@ -99,7 +100,7 @@ async function fetchChunk(
   const url = `${FORECAST_URL}?${[
     `latitude=${points.map((p) => p.lat.toFixed(2)).join(",")}`,
     `longitude=${points.map((p) => p.lon.toFixed(2)).join(",")}`,
-    "hourly=precipitation",
+    "hourly=precipitation,cloud_cover",
     `models=${model.apiModel}`,
     `forecast_hours=${model.forecastHours}`,
     "timezone=UTC",
@@ -119,7 +120,7 @@ async function fetchChunk(
   return rows;
 }
 
-async function fetchField(model: Model, grid: Grid, signal?: AbortSignal): Promise<RainField> {
+async function fetchField(model: Model, grid: Grid, signal?: AbortSignal): Promise<WeatherField> {
   const points = gridPoints(grid);
   const batches = chunk(points, OPEN_METEO_BATCH);
   const rows = new Array<OpenMeteoResponse>(points.length);
@@ -141,9 +142,10 @@ async function fetchField(model: Model, grid: Grid, signal?: AbortSignal): Promi
   });
   const times = toIsoTimes(rows.find((row) => row?.hourly?.time?.length)?.hourly?.time ?? []);
   if (times.length === 0) throw new Error("Field empty");
-  return packField(
+  return packWeatherFromSeries(
     times,
     rows.map((row) => row.hourly?.precipitation ?? []),
+    rows.map((row) => row.hourly?.cloud_cover ?? []),
     grid,
   );
 }
@@ -152,11 +154,11 @@ export function openMeteoGrid(model: Model): Grid {
   return gridForSpacing(model.resolutionKm, OPEN_METEO_MAX_CELLS);
 }
 
-export async function fetchRainField(
+export async function fetchWeatherField(
   model: Model,
   signal?: AbortSignal,
-  onPartial?: (field: RainField) => void,
-): Promise<RainField> {
+  onPartial?: (field: WeatherField) => void,
+): Promise<WeatherField> {
   if (model.source === "meteocat") return fetchMeteocatField(signal);
   if (model.source === "aemet") return fetchAemetField(signal);
   const fine = openMeteoGrid(model);

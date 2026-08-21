@@ -5,7 +5,7 @@ import type { Model, ModelId } from "./types";
  * 1. Extend `ModelId` in `src/lib/types.ts`.
  * 2. Add an entry here. For Open-Meteo, set `source: "open-meteo"` and `apiModel`
  *    to the model id from https://open-meteo.com/en/docs (Weather models).
- *    For a native grid, add a loader and branch in `fetchRainField`.
+ *    For a native grid, add a loader and branch in `fetchWeatherField`.
  * 3. Put the id in `MODEL_ORDER` (map switcher).
  * 4. Add short name + body copy in `src/copy.json` for ca/es/fr/en.
  * 5. Add a live essay entry in `src/components/ModelsEssay.tsx`.
