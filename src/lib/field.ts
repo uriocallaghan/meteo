@@ -217,6 +217,7 @@ export function paintField(canvas: HTMLCanvasElement, field: WeatherField | null
   const cloudAt = (col: number, row: number) => field.cloud[offset + row * field.cols + col];
   const image = ctx.createImageData(width, height);
   const cloudy = hasCloud ? new Uint8Array(width * height) : null;
+  const raining = hasRain ? new Uint8Array(width * height) : null;
   for (let y = 0; y < height; y += 1) {
     const v = (y + 0.5) / height;
     const gy = (1 - v) * (field.rows - 1);
@@ -242,6 +243,7 @@ export function paintField(canvas: HTMLCanvasElement, field: WeatherField | null
       if (mm >= RAIN_THRESHOLD) {
         const rain = colorForMm(mm);
         if (rain[3] > 0) {
+          if (raining) raining[y * width + x] = 1;
           r = rain[0];
           g = rain[1];
           b = rain[2];
@@ -273,7 +275,7 @@ export function paintField(canvas: HTMLCanvasElement, field: WeatherField | null
           !cloudy[p + 1] ||
           !cloudy[p - width] ||
           !cloudy[p + width];
-        if (!edge) continue;
+        if (!edge || raining?.[p]) continue;
         const u = (x + 0.5) / width;
         const fade = fadeY * edgeFade(u);
         const i = p * 4;

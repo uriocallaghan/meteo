@@ -55,13 +55,6 @@ export function App() {
       lastModel.current = modelId;
       attempts.current = 0;
     }
-    const cached = cache.current.get(modelId);
-    if (cached) {
-      setField(cached);
-      setTimeIndex(nearestTimeIndex(cached.times));
-      setStatus("ready");
-      return;
-    }
     const ac = new AbortController();
     let timer = 0;
     const apply = (next: WeatherField) => {
@@ -79,12 +72,36 @@ export function App() {
       });
       setStatus("ready");
     };
+    const prefetchOthers = () => {
+      if (ac.signal.aborted) return;
+      void (async () => {
+        for (const id of MODEL_ORDER) {
+          if (ac.signal.aborted) return;
+          if (id === lastModel.current || cache.current.has(id)) continue;
+          try {
+            const next = await fetchWeatherField(MODELS[id], ac.signal);
+            if (!ac.signal.aborted && next.times.length > 0) cache.current.set(id, next);
+          } catch (error) {
+            if (isAbort(error, ac.signal)) return;
+          }
+        }
+      })();
+    };
+    const cached = cache.current.get(modelId);
+    if (cached) {
+      setField(cached);
+      setTimeIndex(nearestTimeIndex(cached.times));
+      setStatus("ready");
+      prefetchOthers();
+      return () => ac.abort();
+    }
     setStatus("loading");
     setField(null);
     fetchWeatherField(MODELS[modelId], ac.signal, apply)
       .then((next) => {
         apply(next);
         if (!ac.signal.aborted && next.times.length === 0) setStatus("error");
+        prefetchOthers();
       })
       .catch((error) => {
         if (isAbort(error, ac.signal)) return;
@@ -100,26 +117,6 @@ export function App() {
       ac.abort();
     };
   }, [modelId, retry]);
-
-  useEffect(() => {
-    const ac = new AbortController();
-    const timer = window.setTimeout(() => {
-      for (const id of MODEL_ORDER) {
-        if (id === lastModel.current || cache.current.has(id)) continue;
-        fetchWeatherField(MODELS[id], ac.signal)
-          .then((next) => {
-            if (!ac.signal.aborted && next.times.length > 0) cache.current.set(id, next);
-          })
-          .catch((error) => {
-            if (isAbort(error, ac.signal)) return;
-          });
-      }
-    }, 800);
-    return () => {
-      window.clearTimeout(timer);
-      ac.abort();
-    };
-  }, []);
 
   useEffect(() => {
     if (status !== "ready") return;

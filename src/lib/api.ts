@@ -13,7 +13,7 @@ import { mapPool } from "./pool";
 import type { Grid, Model, PointForecast, WeatherField } from "./types";
 
 const FORECAST_URL = "https://api.open-meteo.com/v1/forecast";
-const BATCH_CONCURRENCY = 6;
+const BATCH_CONCURRENCY = 8;
 const BATCH_ATTEMPTS = 3;
 
 function fillSeries(raw: number[] | undefined, length: number): number[] {

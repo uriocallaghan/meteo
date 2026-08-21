@@ -9,7 +9,7 @@
   --track-ui:-.045em;
   --accent:#e4572e;
   --dock-h:148px;
-  --top-h:108px
+  --top-h:88px
 }
 
 * {
@@ -290,19 +290,31 @@ button {
 .model-switch {
   gap: 2px;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
   pointer-events: auto;
   background: var(--glass);
   border: 1px solid var(--line);
   -webkit-backdrop-filter: blur(20px) saturate(1.08);
   backdrop-filter: blur(20px) saturate(1.08);
-  padding: 4px;
+  padding: 3px;
+  scrollbar-width: none;
+}
+
+.model-switch::-webkit-scrollbar {
+  display: none;
 }
 
 .model-switch button {
+  flex: 0 0 auto;
   text-align: left;
   border: 1px solid #0000;
-  padding: 5px 9px 4px;
+  padding: 4px 8px 3px;
+}
+
+.model-switch .model-meta {
+  display: none;
 }
 
 .model-switch button.is-active {
