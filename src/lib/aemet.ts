@@ -2,6 +2,7 @@ import { isAbort } from "./abort";
 import { packWeather } from "./field";
 import { NATIVE_MAX_CELLS, gridForDegrees } from "./geo";
 import { mapPool } from "./pool";
+import { splitNearNow } from "./time";
 import type { WeatherField } from "./types";
 
 const BASE = "/proxy/aemet";
@@ -20,13 +21,6 @@ type LegendStop = {
 };
 
 type BoundsBox = { west: number; south: number; east: number; north: number };
-
-type AemetLayer = {
-  times: string[];
-  images: ImageData[];
-  box: BoundsBox;
-  stops: LegendStop[];
-};
 
 function asNumber(value: unknown): number | null {
   if (typeof value === "number" && Number.isFinite(value)) return value;
@@ -103,7 +97,10 @@ function samplePng(image: ImageData, lon: number, lat: number, box: BoundsBox, s
   return valueFromColor(image.data[i], image.data[i + 1], image.data[i + 2], image.data[i + 3], stops);
 }
 
-async function loadLayer(param: string, signal?: AbortSignal): Promise<AemetLayer> {
+async function loadMeta(
+  param: string,
+  signal?: AbortSignal,
+): Promise<{ timeline: TimelineEntry[]; box: BoundsBox; stops: LegendStop[] }> {
   const [timelineWrap, boundsRaw, legendJson] = await Promise.all([
     loadJson<TimelineEntry[][]>(`/modelo-harmonie/timeline/${param}/${AMBITO}`, signal),
     loadJson<number[][]>(`/modelo-harmonie/bounds-imagen/${param}/${AMBITO}`, signal),
@@ -114,9 +111,15 @@ async function loadLayer(param: string, signal?: AbortSignal): Promise<AemetLaye
   ]);
   const timeline = [...(timelineWrap[0] ?? [])].sort((a, b) => Date.parse(a[0]) - Date.parse(b[0]));
   if (timeline.length === 0) throw new Error(`AEMET ${param} timeline empty`);
-  const box = boundsBox(boundsRaw);
-  const stops = parseLegend(legendJson);
-  const images = await mapPool(timeline, 6, async ([, file]) => {
+  return { timeline, box: boundsBox(boundsRaw), stops: parseLegend(legendJson) };
+}
+
+async function loadImages(
+  param: string,
+  timeline: TimelineEntry[],
+  signal?: AbortSignal,
+): Promise<Map<string, ImageData>> {
+  const images = await mapPool(timeline, 8, async ([, file]) => {
     try {
       const res = await fetch(`${BASE}/modelo-harmonie/imagen-modelo/${param}/${AMBITO}/${file}`, { signal });
       if (!res.ok) return null;
@@ -126,44 +129,105 @@ async function loadLayer(param: string, signal?: AbortSignal): Promise<AemetLaye
       return null;
     }
   });
-  const times: string[] = [];
-  const kept: ImageData[] = [];
+  const out = new Map<string, ImageData>();
   timeline.forEach(([iso], i) => {
     const image = images[i];
-    if (!image) return;
-    times.push(new Date(iso).toISOString());
-    kept.push(image);
+    if (image) out.set(new Date(iso).toISOString(), image);
   });
-  if (kept.length < 6) throw new Error(`AEMET ${param} images unavailable`);
-  return { times, images: kept, box, stops };
+  return out;
 }
 
-export async function fetchAemetField(signal?: AbortSignal): Promise<WeatherField> {
-  const rainP = loadLayer(RAIN_PARAM, signal);
-  const cloudP = loadLayer(CLOUD_PARAM, signal).catch((error) => {
+function packAemet(
+  times: string[],
+  rainAt: Map<string, ImageData>,
+  rainBox: BoundsBox,
+  rainStops: LegendStop[],
+  cloudAt: Map<string, ImageData>,
+  cloudBox: BoundsBox | null,
+  cloudStops: LegendStop[],
+): WeatherField {
+  const image = rainAt.get(times[0]);
+  if (!image) throw new Error("AEMET images unavailable");
+  const lonStep = (rainBox.east - rainBox.west) / Math.max(1, image.width - 1);
+  const latStep = (rainBox.north - rainBox.south) / Math.max(1, image.height - 1);
+  const grid = gridForDegrees(lonStep, latStep, NATIVE_MAX_CELLS);
+  return packWeather(
+    times,
+    grid,
+    (t, lat, lon) => {
+      const frame = rainAt.get(times[t]);
+      return frame ? samplePng(frame, lon, lat, rainBox, rainStops) : 0;
+    },
+    (t, lat, lon) => {
+      if (!cloudBox) return 0;
+      const frame = cloudAt.get(times[t]);
+      if (!frame) return 0;
+      return Math.min(1, samplePng(frame, lon, lat, cloudBox, cloudStops) / 100);
+    },
+  );
+}
+
+export async function fetchAemetField(
+  signal?: AbortSignal,
+  onPartial?: (field: WeatherField) => void,
+): Promise<WeatherField> {
+  const rainMetaP = loadMeta(RAIN_PARAM, signal);
+  const cloudMetaP = loadMeta(CLOUD_PARAM, signal).catch((error) => {
     if (isAbort(error, signal)) throw error;
     return null;
   });
-  const rain = await rainP;
-  const cloud = await cloudP;
-  const cloudAt = new Map<string, ImageData>();
-  if (cloud) {
-    const layer = cloud;
-    layer.times.forEach((iso, i) => cloudAt.set(iso, layer.images[i]));
+  const rainMeta = await rainMetaP;
+  const cloudMeta = await cloudMetaP;
+  const { first, rest } = splitNearNow(rainMeta.timeline, (entry) => Date.parse(entry[0]), 16);
+  const cloudFirst = cloudMeta
+    ? cloudMeta.timeline.filter(([iso]) => first.some((entry) => Date.parse(entry[0]) === Date.parse(iso)))
+    : [];
+  const [rainNear, cloudNear] = await Promise.all([
+    loadImages(RAIN_PARAM, first, signal),
+    cloudMeta ? loadImages(CLOUD_PARAM, cloudFirst, signal) : Promise.resolve(new Map<string, ImageData>()),
+  ]);
+  const nearTimes = first.map(([iso]) => new Date(iso).toISOString()).filter((iso) => rainNear.has(iso));
+  if (nearTimes.length < 4) throw new Error("AEMET images unavailable");
+  onPartial?.(
+    packAemet(
+      nearTimes,
+      rainNear,
+      rainMeta.box,
+      rainMeta.stops,
+      cloudNear,
+      cloudMeta?.box ?? null,
+      cloudMeta?.stops ?? [],
+    ),
+  );
+  if (rest.length === 0) {
+    return packAemet(
+      nearTimes,
+      rainNear,
+      rainMeta.box,
+      rainMeta.stops,
+      cloudNear,
+      cloudMeta?.box ?? null,
+      cloudMeta?.stops ?? [],
+    );
   }
-  const image = rain.images[0];
-  const lonStep = (rain.box.east - rain.box.west) / Math.max(1, image.width - 1);
-  const latStep = (rain.box.north - rain.box.south) / Math.max(1, image.height - 1);
-  const grid = gridForDegrees(lonStep, latStep, NATIVE_MAX_CELLS);
-  return packWeather(
-    rain.times,
-    grid,
-    (t, lat, lon) => samplePng(rain.images[t], lon, lat, rain.box, rain.stops),
-    (t, lat, lon) => {
-      if (!cloud) return 0;
-      const frame = cloudAt.get(rain.times[t]);
-      if (!frame) return 0;
-      return Math.min(1, samplePng(frame, lon, lat, cloud.box, cloud.stops) / 100);
-    },
+  const cloudRest = cloudMeta
+    ? cloudMeta.timeline.filter(([iso]) => rest.some((entry) => Date.parse(entry[0]) === Date.parse(iso)))
+    : [];
+  const [rainLater, cloudLater] = await Promise.all([
+    loadImages(RAIN_PARAM, rest, signal),
+    cloudMeta ? loadImages(CLOUD_PARAM, cloudRest, signal) : Promise.resolve(new Map<string, ImageData>()),
+  ]);
+  const rainAt = new Map([...rainNear, ...rainLater]);
+  const cloudAt = new Map([...cloudNear, ...cloudLater]);
+  const times = rainMeta.timeline.map(([iso]) => new Date(iso).toISOString()).filter((iso) => rainAt.has(iso));
+  if (times.length < 6) throw new Error("AEMET images unavailable");
+  return packAemet(
+    times,
+    rainAt,
+    rainMeta.box,
+    rainMeta.stops,
+    cloudAt,
+    cloudMeta?.box ?? null,
+    cloudMeta?.stops ?? [],
   );
 }

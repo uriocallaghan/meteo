@@ -3,6 +3,7 @@ import { packWeather } from "./field";
 import { NATIVE_MAX_CELLS, gridForDegrees } from "./geo";
 import { parseGeotiff, sampleRasterNearest, type GeoRaster } from "./geotiff";
 import { mapPool } from "./pool";
+import { splitNearNow } from "./time";
 import type { WeatherField } from "./types";
 
 const BASE = "/proxy/meteocat";
@@ -10,6 +11,9 @@ const MODEL = "WRF03";
 const FIRST_HOUR = 1;
 const LAST_HOUR = 72;
 const DEG = 0.025;
+const FIRST_WAVE = 16;
+
+type Frame = { hour: number; prec: GeoRaster; cloud: GeoRaster | null };
 
 function hourName(hour: number): string {
   return hour < 10 ? `0${hour}` : String(hour);
@@ -31,9 +35,8 @@ async function probeCycle(
   cycle: "00" | "12",
   signal?: AbortSignal,
 ): Promise<{ cycle: "00" | "12"; modified: Date } | null> {
-  const res = await fetch(tiffUrl(cycle, "prec", FIRST_HOUR), { signal });
+  const res = await fetch(tiffUrl(cycle, "prec", FIRST_HOUR), { method: "HEAD", signal });
   if (!res.ok) return null;
-  await res.arrayBuffer();
   const raw = res.headers.get("last-modified");
   return { cycle, modified: raw ? new Date(raw) : new Date(0) };
 }
@@ -71,10 +74,8 @@ async function loadTiff(
   }
 }
 
-export async function fetchMeteocatField(signal?: AbortSignal): Promise<WeatherField> {
-  const { cycle, run } = await latestCycle(signal);
-  const hours = Array.from({ length: LAST_HOUR - FIRST_HOUR + 1 }, (_, i) => FIRST_HOUR + i);
-  const frames = await mapPool(hours, 8, async (hour) => {
+async function loadHours(cycle: "00" | "12", hours: number[], signal?: AbortSignal): Promise<Frame[]> {
+  const frames = await mapPool(hours, 12, async (hour) => {
     const [prec, cloud] = await Promise.all([
       loadTiff(cycle, "prec", hour, signal),
       loadTiff(cycle, "cloud", hour, signal),
@@ -82,8 +83,11 @@ export async function fetchMeteocatField(signal?: AbortSignal): Promise<WeatherF
     if (!prec) return null;
     return { hour, prec, cloud };
   });
-  const kept = frames.filter((frame): frame is { hour: number; prec: GeoRaster; cloud: GeoRaster | null } => frame !== null);
-  if (kept.length < 8) throw new Error("Meteocat WRF is unavailable");
+  return frames.filter((frame): frame is Frame => frame !== null);
+}
+
+function packFrames(run: Date, kept: Frame[]): WeatherField {
+  kept.sort((a, b) => a.hour - b.hour);
   const times = kept.map((item) => new Date(run.getTime() + item.hour * 3600_000).toISOString());
   const native = kept[0].prec;
   const grid = gridForDegrees(native.scaleX || DEG, native.scaleY || DEG, NATIVE_MAX_CELLS);
@@ -97,4 +101,21 @@ export async function fetchMeteocatField(signal?: AbortSignal): Promise<WeatherF
       return Math.min(1, sampleRasterNearest(raster, lon, lat));
     },
   );
+}
+
+export async function fetchMeteocatField(
+  signal?: AbortSignal,
+  onPartial?: (field: WeatherField) => void,
+): Promise<WeatherField> {
+  const { cycle, run } = await latestCycle(signal);
+  const hours = Array.from({ length: LAST_HOUR - FIRST_HOUR + 1 }, (_, i) => FIRST_HOUR + i);
+  const { first, rest } = splitNearNow(hours, (hour) => run.getTime() + hour * 3600_000, FIRST_WAVE);
+  const near = await loadHours(cycle, first, signal);
+  if (near.length < 4) throw new Error("Meteocat WRF is unavailable");
+  onPartial?.(packFrames(run, near));
+  if (rest.length === 0) return packFrames(run, near);
+  const later = await loadHours(cycle, rest, signal);
+  const kept = [...near, ...later];
+  if (kept.length < 8) throw new Error("Meteocat WRF is unavailable");
+  return packFrames(run, kept);
 }

@@ -11,18 +11,21 @@ const STOPS = [
 ] as const;
 
 export const LEGEND_STOPS = [0.2, 0.5, 1, 2.5, 6, 12, 25];
-export const CLOUD_LEGEND_STOPS = [0.2, 0.4, 0.6, 0.8, 1];
 export const RAIN_THRESHOLD = 0.1;
-export const CLOUD_THRESHOLD = 0.08;
+export const CLOUD_THRESHOLD = 0.25;
 
-const CLOUD_STOPS = [
-  { f: 0.08, rgba: [150, 190, 200, 0] },
-  { f: 0.2, rgba: [140, 186, 204, 0.22] },
-  { f: 0.4, rgba: [118, 168, 196, 0.34] },
-  { f: 0.6, rgba: [90, 148, 186, 0.44] },
-  { f: 0.8, rgba: [68, 128, 176, 0.52] },
-  { f: 1, rgba: [52, 116, 170, 0.58] },
-] as const;
+const CLOUD_FILL: [number, number, number] = [186, 186, 184];
+const CLOUD_STROKE: [number, number, number] = [22, 20, 16];
+
+export function colorForCloud(fraction: number): [number, number, number, number] {
+  if (!Number.isFinite(fraction) || fraction < CLOUD_THRESHOLD) return [0, 0, 0, 0];
+  const t = Math.min(1, (fraction - CLOUD_THRESHOLD) / (1 - CLOUD_THRESHOLD));
+  return [CLOUD_FILL[0], CLOUD_FILL[1], CLOUD_FILL[2], Math.round((0.1 + 0.14 * t) * 255)];
+}
+
+export function colorForCloudStroke(): [number, number, number, number] {
+  return [CLOUD_STROKE[0], CLOUD_STROKE[1], CLOUD_STROKE[2], Math.round(0.38 * 255)];
+}
 
 export function colorForMm(mm: number): [number, number, number, number] {
   if (!Number.isFinite(mm) || mm < RAIN_THRESHOLD) return [0, 0, 0, 0];
@@ -43,35 +46,6 @@ export function colorForMm(mm: number): [number, number, number, number] {
     mix(from.rgba[2], to.rgba[2]),
     Math.round((from.rgba[3] + (to.rgba[3] - from.rgba[3]) * t) * 255),
   ];
-}
-
-function mixRgba(
-  from: readonly [number, number, number, number],
-  to: readonly [number, number, number, number],
-  t: number,
-): [number, number, number, number] {
-  const mix = (a: number, b: number) => Math.round(a + (b - a) * t);
-  return [
-    mix(from[0], to[0]),
-    mix(from[1], to[1]),
-    mix(from[2], to[2]),
-    Math.round((from[3] + (to[3] - from[3]) * t) * 255),
-  ];
-}
-
-export function colorForCloud(fraction: number): [number, number, number, number] {
-  if (!Number.isFinite(fraction) || fraction < CLOUD_THRESHOLD) return [0, 0, 0, 0];
-  const last = CLOUD_STOPS[CLOUD_STOPS.length - 1];
-  if (fraction >= last.f) {
-    const [r, g, b, a] = last.rgba;
-    return [r, g, b, Math.round(a * 255)];
-  }
-  let i = 0;
-  while (i < CLOUD_STOPS.length - 1 && fraction > CLOUD_STOPS[i + 1].f) i += 1;
-  const from = CLOUD_STOPS[i];
-  const to = CLOUD_STOPS[i + 1];
-  const t = (fraction - from.f) / (to.f - from.f);
-  return mixRgba(from.rgba, to.rgba, t);
 }
 
 export function cssForMm(mm: number): string {

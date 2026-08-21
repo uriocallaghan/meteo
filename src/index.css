@@ -8,7 +8,8 @@
   --serif:"Fraunces", "Iowan Old Style", "Palatino Linotype", Palatino, serif;
   --track-ui:-.045em;
   --accent:#e4572e;
-  --dock-h:168px
+  --dock-h:148px;
+  --top-h:108px
 }
 
 * {
@@ -83,12 +84,27 @@ button {
 }
 
 .topbar {
+  flex-direction:column;
+  align-items:stretch;
+  gap:8px;
+  display:flex;
+  top:12px;
+  left:14px;
+  right:14px
+}
+
+.topbar-row {
   justify-content:space-between;
   align-items:baseline;
+  gap:12px;
   display:flex;
-  top:18px;
-  left:24px;
-  right:24px
+  pointer-events:auto
+}
+
+.topbar-tools {
+  align-items:center;
+  gap:14px;
+  display:flex
 }
 
 .wordmark {
@@ -128,7 +144,7 @@ button {
 
 .clock {
   max-width:46vw;
-  top:52px;
+  top:calc(var(--top-h) + 18px);
   left:24px
 }
 
@@ -169,7 +185,7 @@ button {
 
 .legend {
   width:130px;
-  top:52px;
+  top:calc(var(--top-h) + 18px);
   right:24px
 }
 
@@ -185,15 +201,17 @@ button {
   margin-top:8px
 }
 
+.legend-cloud {
+  border:1px solid var(--ink);
+  height:8px;
+  display:block
+}
+
 .legend-bar {
   border:1px solid var(--line);
   grid-template-columns:repeat(7,1fr);
   height:8px;
   display:grid
-}
-
-.legend-bar-cloud {
-  grid-template-columns:repeat(5,1fr)
 }
 
 .legend-bar i {
@@ -210,10 +228,6 @@ button {
   display:grid
 }
 
-.legend-stops-cloud {
-  grid-template-columns:repeat(5,1fr)
-}
-
 .legend-stops span {
   text-align:center
 }
@@ -223,7 +237,7 @@ button {
   color:var(--ink-soft);
   margin:0;
   font-size:13px;
-  top:200px;
+  top:calc(var(--top-h) + 118px);
   left:24px
 }
 
@@ -277,7 +291,12 @@ button {
   gap: 2px;
   display: flex;
   flex-wrap: wrap;
-  max-width: 42rem;
+  pointer-events: auto;
+  background: var(--glass);
+  border: 1px solid var(--line);
+  -webkit-backdrop-filter: blur(20px) saturate(1.08);
+  backdrop-filter: blur(20px) saturate(1.08);
+  padding: 4px;
 }
 
 .model-switch button {
@@ -639,7 +658,7 @@ button {
   }
   .clock {
     max-width:62vw;
-    top:46px;
+    top:calc(var(--top-h) + 12px);
     left:16px
   }
   .legend {
@@ -649,7 +668,7 @@ button {
     right:16px
   }
   .status,.dry-note {
-    top:178px;
+    top:calc(var(--top-h) + 96px);
     left:16px
   }
   /* The sheet sits directly above the dock so the hour rail stays reachable. */

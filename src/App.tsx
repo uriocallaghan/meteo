@@ -4,7 +4,7 @@ import { fetchPointForecast, fetchWeatherField } from "./lib/api";
 import { RAIN_THRESHOLD } from "./lib/colors";
 import { LANGS, readLang, t } from "./lib/copy";
 import { forecastFromField, nextWetIndex, wetHourCount } from "./lib/field";
-import { isModelId, MODELS } from "./lib/models";
+import { isModelId, MODELS, MODEL_ORDER } from "./lib/models";
 import { enableOffline } from "./lib/offline";
 import { hoursFromNow, nearestTimeIndex } from "./lib/time";
 import { Clock } from "./components/Clock";
@@ -35,6 +35,7 @@ export function App() {
   const [retry, setRetry] = useState(0);
   const cache = useRef(new Map<ModelId, WeatherField>());
   const dockRef = useRef<HTMLElement>(null);
+  const topRef = useRef<HTMLElement>(null);
   const attempts = useRef(0);
   const lastModel = useRef(modelId);
   const copy = t(lang);
@@ -65,9 +66,17 @@ export function App() {
     let timer = 0;
     const apply = (next: WeatherField) => {
       if (ac.signal.aborted || next.times.length === 0) return;
+      const prev = cache.current.get(modelId);
       cache.current.set(modelId, next);
       setField(next);
-      setTimeIndex(nearestTimeIndex(next.times));
+      setTimeIndex((i) => {
+        const iso = prev?.times[i];
+        if (iso) {
+          const at = next.times.indexOf(iso);
+          if (at >= 0) return at;
+        }
+        return nearestTimeIndex(next.times);
+      });
       setStatus("ready");
     };
     setStatus("loading");
@@ -91,6 +100,26 @@ export function App() {
       ac.abort();
     };
   }, [modelId, retry]);
+
+  useEffect(() => {
+    const ac = new AbortController();
+    const timer = window.setTimeout(() => {
+      for (const id of MODEL_ORDER) {
+        if (id === lastModel.current || cache.current.has(id)) continue;
+        fetchWeatherField(MODELS[id], ac.signal)
+          .then((next) => {
+            if (!ac.signal.aborted && next.times.length > 0) cache.current.set(id, next);
+          })
+          .catch((error) => {
+            if (isAbort(error, ac.signal)) return;
+          });
+      }
+    }, 800);
+    return () => {
+      window.clearTimeout(timer);
+      ac.abort();
+    };
+  }, []);
 
   useEffect(() => {
     if (status !== "ready") return;
@@ -128,13 +157,15 @@ export function App() {
   // The mobile layout stacks the sheet on top of the dock, so both need its height.
   useEffect(() => {
     const dock = dockRef.current;
-    if (!dock) return;
+    const top = topRef.current;
     const apply = () => {
-      document.documentElement.style.setProperty("--dock-h", `${Math.round(dock.offsetHeight)}px`);
+      if (dock) document.documentElement.style.setProperty("--dock-h", `${Math.round(dock.offsetHeight)}px`);
+      if (top) document.documentElement.style.setProperty("--top-h", `${Math.round(top.offsetHeight)}px`);
     };
     apply();
     const observer = new ResizeObserver(apply);
-    observer.observe(dock);
+    if (dock) observer.observe(dock);
+    if (top) observer.observe(top);
     return () => observer.disconnect();
   }, []);
 
@@ -190,23 +221,38 @@ export function App() {
   return (
     <div className="app">
       <RainMap field={field} timeIndex={clamped} onSelect={selectPlace} />
-      <header className="topbar">
-        <p className="wordmark">
-          meteo
-          <span>pirineu</span>
-        </p>
-        <div className="langs">
-          {LANGS.map((code) => (
+      <header className="topbar" ref={topRef}>
+        <div className="topbar-row">
+          <p className="wordmark">
+            meteo
+            <span>pirineu</span>
+          </p>
+          <div className="topbar-tools">
+            <div className="langs">
+              {LANGS.map((code) => (
+                <button
+                  key={code}
+                  type="button"
+                  className={code === lang ? "is-active" : ""}
+                  onClick={() => setLang(code)}
+                >
+                  {code}
+                </button>
+              ))}
+            </div>
             <button
-              key={code}
               type="button"
-              className={code === lang ? "is-active" : ""}
-              onClick={() => setLang(code)}
+              className="essay-btn"
+              onClick={() => {
+                setEssayOpen(true);
+                setPlace(null);
+              }}
             >
-              {code}
+              {copy.models}
             </button>
-          ))}
+          </div>
         </div>
+        <ModelSwitch lang={lang} value={modelId} onChange={setModelId} />
       </header>
       {status === "ready" ? <Clock lang={lang} iso={iso} peak={peak} /> : null}
       <Legend lang={lang} />
@@ -233,22 +279,9 @@ export function App() {
       ) : null}
       <footer className="dock" ref={dockRef}>
         <div className="dock-row">
-          <ModelSwitch lang={lang} value={modelId} onChange={setModelId} />
-          <div className="dock-actions">
-            {field ? (
-              <HourStepper lang={lang} index={clamped} count={hourCount} onChange={stepHour} onNow={goNow} />
-            ) : null}
-            <button
-              type="button"
-              className="essay-btn"
-              onClick={() => {
-                setEssayOpen(true);
-                setPlace(null);
-              }}
-            >
-              {copy.models}
-            </button>
-          </div>
+          {field ? (
+            <HourStepper lang={lang} index={clamped} count={hourCount} onChange={stepHour} onNow={goNow} />
+          ) : null}
         </div>
         {field ? (
           <HourRail lang={lang} times={field.times} peaks={field.rainPeaks} index={clamped} onChange={stepHour} />

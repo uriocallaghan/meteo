@@ -1,4 +1,4 @@
-import { colorForCloud, colorForMm, CLOUD_THRESHOLD, RAIN_THRESHOLD } from "./colors";
+import { colorForCloud, colorForCloudStroke, colorForMm, CLOUD_THRESHOLD, RAIN_THRESHOLD } from "./colors";
 import { BOUNDS, FINE_GRID, cellLatLon } from "./geo";
 import type { Grid, PointForecast, WeatherField } from "./types";
 
@@ -216,6 +216,7 @@ export function paintField(canvas: HTMLCanvasElement, field: WeatherField | null
   const rainAt = (col: number, row: number) => field.rain[offset + row * field.cols + col];
   const cloudAt = (col: number, row: number) => field.cloud[offset + row * field.cols + col];
   const image = ctx.createImageData(width, height);
+  const cloudy = hasCloud ? new Uint8Array(width * height) : null;
   for (let y = 0; y < height; y += 1) {
     const v = (y + 0.5) / height;
     const gy = (1 - v) * (field.rows - 1);
@@ -231,6 +232,7 @@ export function paintField(canvas: HTMLCanvasElement, field: WeatherField | null
       let b = 0;
       let a = 0;
       if (cover >= CLOUD_THRESHOLD) {
+        if (cloudy) cloudy[y * width + x] = 1;
         const cloud = colorForCloud(cover);
         r = cloud[0];
         g = cloud[1];
@@ -252,6 +254,34 @@ export function paintField(canvas: HTMLCanvasElement, field: WeatherField | null
       image.data[i + 1] = g;
       image.data[i + 2] = b;
       image.data[i + 3] = Math.round(a * fade);
+    }
+  }
+  if (cloudy) {
+    const [sr, sg, sb, sa] = colorForCloudStroke();
+    for (let y = 0; y < height; y += 1) {
+      const v = (y + 0.5) / height;
+      const fadeY = edgeFade(v);
+      for (let x = 0; x < width; x += 1) {
+        const p = y * width + x;
+        if (!cloudy[p]) continue;
+        const edge =
+          x === 0 ||
+          y === 0 ||
+          x === width - 1 ||
+          y === height - 1 ||
+          !cloudy[p - 1] ||
+          !cloudy[p + 1] ||
+          !cloudy[p - width] ||
+          !cloudy[p + width];
+        if (!edge) continue;
+        const u = (x + 0.5) / width;
+        const fade = fadeY * edgeFade(u);
+        const i = p * 4;
+        image.data[i] = sr;
+        image.data[i + 1] = sg;
+        image.data[i + 2] = sb;
+        image.data[i + 3] = Math.max(image.data[i + 3], Math.round(sa * fade));
+      }
     }
   }
   ctx.putImageData(image, 0, 0);

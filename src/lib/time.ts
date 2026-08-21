@@ -69,3 +69,16 @@ export function signedHourLabel(iso: string, now = Date.now()): string {
   if (h === 0) return "0";
   return h > 0 ? `+${h}` : `${h}`;
 }
+
+/** Keep chronological order; first slice is the `take` items closest to now. */
+export function splitNearNow<T>(items: T[], timeMs: (item: T) => number, take: number): { first: T[]; rest: T[] } {
+  if (items.length <= take) return { first: items, rest: [] };
+  const now = Date.now();
+  const ranked = items.map((item, i) => ({ i, d: Math.abs(timeMs(item) - now) }));
+  ranked.sort((a, b) => a.d - b.d);
+  const firstIdx = new Set(ranked.slice(0, take).map((item) => item.i));
+  return {
+    first: items.filter((_, i) => firstIdx.has(i)),
+    rest: items.filter((_, i) => !firstIdx.has(i)),
+  };
+}

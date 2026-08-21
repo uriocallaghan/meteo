@@ -13,7 +13,7 @@ import { mapPool } from "./pool";
 import type { Grid, Model, PointForecast, WeatherField } from "./types";
 
 const FORECAST_URL = "https://api.open-meteo.com/v1/forecast";
-const BATCH_CONCURRENCY = 3;
+const BATCH_CONCURRENCY = 6;
 const BATCH_ATTEMPTS = 3;
 
 function fillSeries(raw: number[] | undefined, length: number): number[] {
@@ -159,8 +159,8 @@ export async function fetchWeatherField(
   signal?: AbortSignal,
   onPartial?: (field: WeatherField) => void,
 ): Promise<WeatherField> {
-  if (model.source === "meteocat") return fetchMeteocatField(signal);
-  if (model.source === "aemet") return fetchAemetField(signal);
+  if (model.source === "meteocat") return fetchMeteocatField(signal, onPartial);
+  if (model.source === "aemet") return fetchAemetField(signal, onPartial);
   const fine = openMeteoGrid(model);
   if (fine.cols * fine.rows <= OPEN_METEO_BATCH) {
     return fetchField(model, fine, signal);
