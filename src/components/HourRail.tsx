@@ -6,49 +6,50 @@ import type { Lang } from "../lib/types";
 
 const WIDTH = 1000;
 const HEIGHT = 40;
-const SMOOTH_KERNEL = [0.06, 0.24, 0.4, 0.24, 0.06];
 
 function clamp(value: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, value));
 }
 
-function smoothPeaks(peaks: number[]): number[] {
-  const n = peaks.length;
-  if (n < 3) return peaks.slice();
-  let cur = peaks.slice();
-  for (let pass = 0; pass < 2; pass += 1) {
-    const next = cur.slice();
-    for (let i = 0; i < n; i += 1) {
-      let acc = 0;
-      let weight = 0;
-      for (let k = -2; k <= 2; k += 1) {
-        const j = i + k;
-        if (j < 0 || j >= n) continue;
-        acc += cur[j] * SMOOTH_KERNEL[k + 2];
-        weight += SMOOTH_KERNEL[k + 2];
-      }
-      next[i] = acc / weight;
-    }
-    cur = next;
-  }
-  return cur;
-}
-
+/** Monotone cubic (Fritsch–Carlson): passes through every hour, rounded, no overshoot. */
 function cubicStroke(pts: { x: number; y: number }[]): string {
-  if (pts.length === 0) return "";
   const n = pts.length;
-  const at = (i: number) => pts[clamp(i, 0, n - 1)];
+  if (n === 0) return "";
+  if (n === 1) return `M ${pts[0].x.toFixed(2)} ${pts[0].y.toFixed(2)}`;
+  const dx = new Array<number>(n - 1);
+  const slope = new Array<number>(n - 1);
+  for (let i = 0; i < n - 1; i += 1) {
+    dx[i] = pts[i + 1].x - pts[i].x;
+    slope[i] = dx[i] === 0 ? 0 : (pts[i + 1].y - pts[i].y) / dx[i];
+  }
+  const tan = new Array<number>(n);
+  tan[0] = slope[0];
+  tan[n - 1] = slope[n - 2];
+  for (let i = 1; i < n - 1; i += 1) {
+    tan[i] = slope[i - 1] * slope[i] <= 0 ? 0 : (slope[i - 1] + slope[i]) / 2;
+  }
+  for (let i = 0; i < n - 1; i += 1) {
+    if (slope[i] === 0) {
+      tan[i] = 0;
+      tan[i + 1] = 0;
+      continue;
+    }
+    const a = tan[i] / slope[i];
+    const b = tan[i + 1] / slope[i];
+    const s = a * a + b * b;
+    if (s > 9) {
+      const t = 3 / Math.sqrt(s);
+      tan[i] = t * a * slope[i];
+      tan[i + 1] = t * b * slope[i];
+    }
+  }
   let d = `M ${pts[0].x.toFixed(2)} ${pts[0].y.toFixed(2)}`;
   for (let i = 0; i < n - 1; i += 1) {
-    const p0 = at(i - 1);
-    const p1 = at(i);
-    const p2 = at(i + 1);
-    const p3 = at(i + 2);
-    const c1x = p1.x + (p2.x - p0.x) / 5;
-    const c1y = clamp(p1.y + (p2.y - p0.y) / 5, 1, HEIGHT - 0.5);
-    const c2x = p2.x - (p3.x - p1.x) / 5;
-    const c2y = clamp(p2.y - (p3.y - p1.y) / 5, 1, HEIGHT - 0.5);
-    d += ` C ${c1x.toFixed(2)} ${c1y.toFixed(2)} ${c2x.toFixed(2)} ${c2y.toFixed(2)} ${p2.x.toFixed(2)} ${p2.y.toFixed(2)}`;
+    const x1 = pts[i].x + dx[i] / 3;
+    const y1 = clamp(pts[i].y + (tan[i] * dx[i]) / 3, 1, HEIGHT - 0.5);
+    const x2 = pts[i + 1].x - dx[i] / 3;
+    const y2 = clamp(pts[i + 1].y - (tan[i + 1] * dx[i]) / 3, 1, HEIGHT - 0.5);
+    d += ` C ${x1.toFixed(2)} ${y1.toFixed(2)} ${x2.toFixed(2)} ${y2.toFixed(2)} ${pts[i + 1].x.toFixed(2)} ${pts[i + 1].y.toFixed(2)}`;
   }
   return d;
 }
@@ -56,13 +57,12 @@ function cubicStroke(pts: { x: number; y: number }[]): string {
 function profilePaths(peaks: number[]): { fill: string; stroke: string } {
   const n = peaks.length;
   if (n === 0) return { fill: "", stroke: "" };
-  const smoothed = smoothPeaks(peaks);
   let max = 0;
-  for (const value of smoothed) if (value > max) max = value;
+  for (const value of peaks) if (value > max) max = value;
   if (max <= 0) return { fill: "", stroke: "" };
   const x = (i: number) => (n === 1 ? WIDTH / 2 : (i / (n - 1)) * WIDTH);
-  const y = (i: number) => HEIGHT - Math.sqrt(smoothed[i] / max) * 34;
-  const pts = smoothed.map((_, i) => ({ x: x(i), y: y(i) }));
+  const y = (i: number) => HEIGHT - Math.sqrt(peaks[i] / max) * 38;
+  const pts = peaks.map((_, i) => ({ x: x(i), y: y(i) }));
   const stroke = cubicStroke(pts);
   const fill = `M 0 ${HEIGHT} L ${stroke.slice(2)} L ${WIDTH} ${HEIGHT} Z`;
   return { fill, stroke };
