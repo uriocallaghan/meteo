@@ -1,8 +1,8 @@
 import { isAbort } from "./abort";
-import { packWeather } from "./field";
+import { clipFieldToHorizon, packWeather } from "./field";
 import { NATIVE_MAX_CELLS, gridForDegrees } from "./geo";
 import { mapPool } from "./pool";
-import { splitNearNow } from "./time";
+import { inMapHorizon, MAP_HORIZON_HOURS, splitNearNow } from "./time";
 import type { WeatherField } from "./types";
 
 const BASE = "/proxy/aemet";
@@ -178,56 +178,31 @@ export async function fetchAemetField(
   });
   const rainMeta = await rainMetaP;
   const cloudMeta = await cloudMetaP;
-  const { first, rest } = splitNearNow(rainMeta.timeline, (entry) => Date.parse(entry[0]), 16);
-  const cloudFirst = cloudMeta
-    ? cloudMeta.timeline.filter(([iso]) => first.some((entry) => Date.parse(entry[0]) === Date.parse(iso)))
+  const inWindow = rainMeta.timeline.filter(([iso]) => inMapHorizon(Date.parse(iso)));
+  const pick =
+    inWindow.length >= 4
+      ? inWindow
+      : splitNearNow(rainMeta.timeline, (entry) => Date.parse(entry[0]), MAP_HORIZON_HOURS).first;
+  const cloudPick = cloudMeta
+    ? cloudMeta.timeline.filter(([iso]) => pick.some((entry) => Date.parse(entry[0]) === Date.parse(iso)))
     : [];
-  const [rainNear, cloudNear] = await Promise.all([
-    loadImages(RAIN_PARAM, first, signal),
-    cloudMeta ? loadImages(CLOUD_PARAM, cloudFirst, signal) : Promise.resolve(new Map<string, ImageData>()),
+  const [rainAt, cloudAt] = await Promise.all([
+    loadImages(RAIN_PARAM, pick, signal),
+    cloudMeta ? loadImages(CLOUD_PARAM, cloudPick, signal) : Promise.resolve(new Map<string, ImageData>()),
   ]);
-  const nearTimes = first.map(([iso]) => new Date(iso).toISOString()).filter((iso) => rainNear.has(iso));
-  if (nearTimes.length < 4) throw new Error("AEMET images unavailable");
-  onPartial?.(
+  const times = pick.map(([iso]) => new Date(iso).toISOString()).filter((iso) => rainAt.has(iso));
+  if (times.length < 4) throw new Error("AEMET images unavailable");
+  const field = clipFieldToHorizon(
     packAemet(
-      nearTimes,
-      rainNear,
+      times,
+      rainAt,
       rainMeta.box,
       rainMeta.stops,
-      cloudNear,
+      cloudAt,
       cloudMeta?.box ?? null,
       cloudMeta?.stops ?? [],
     ),
   );
-  if (rest.length === 0) {
-    return packAemet(
-      nearTimes,
-      rainNear,
-      rainMeta.box,
-      rainMeta.stops,
-      cloudNear,
-      cloudMeta?.box ?? null,
-      cloudMeta?.stops ?? [],
-    );
-  }
-  const cloudRest = cloudMeta
-    ? cloudMeta.timeline.filter(([iso]) => rest.some((entry) => Date.parse(entry[0]) === Date.parse(iso)))
-    : [];
-  const [rainLater, cloudLater] = await Promise.all([
-    loadImages(RAIN_PARAM, rest, signal),
-    cloudMeta ? loadImages(CLOUD_PARAM, cloudRest, signal) : Promise.resolve(new Map<string, ImageData>()),
-  ]);
-  const rainAt = new Map([...rainNear, ...rainLater]);
-  const cloudAt = new Map([...cloudNear, ...cloudLater]);
-  const times = rainMeta.timeline.map(([iso]) => new Date(iso).toISOString()).filter((iso) => rainAt.has(iso));
-  if (times.length < 6) throw new Error("AEMET images unavailable");
-  return packAemet(
-    times,
-    rainAt,
-    rainMeta.box,
-    rainMeta.stops,
-    cloudAt,
-    cloudMeta?.box ?? null,
-    cloudMeta?.stops ?? [],
-  );
+  onPartial?.(field);
+  return field;
 }

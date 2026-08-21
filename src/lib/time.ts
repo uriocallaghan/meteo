@@ -36,6 +36,14 @@ export function madridHour(iso: string): number {
 
 const RECENT_WINDOW_MS = 30 * 60 * 1000;
 
+/** The map only shows this many hours ahead of now. */
+export const MAP_HORIZON_HOURS = 12;
+
+export function inMapHorizon(timeMs: number, now = Date.now()): boolean {
+  const hours = (timeMs - now) / 36e5;
+  return hours >= -0.75 && hours <= MAP_HORIZON_HOURS;
+}
+
 export function nearestTimeIndex(times: string[], now = Date.now()): number {
   if (times.length === 0) return 0;
   let best = 0;
@@ -70,7 +78,6 @@ export function signedHourLabel(iso: string, now = Date.now()): string {
   return h > 0 ? `+${h}` : `${h}`;
 }
 
-/** 0–1 position of `now` along an hourly timeline, interpolating between frames. */
 export function nowFraction(times: string[], now = Date.now()): number {
   const n = times.length;
   if (n <= 1) return 0;

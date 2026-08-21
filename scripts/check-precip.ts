@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { RAIN_THRESHOLD } from "../src/lib/colors.ts";
-import { denoiseLayer, ensureCloudsOverRain, sampleScalar } from "../src/lib/field.ts";
+import { clipFieldToHorizon, denoiseLayer, ensureCloudsOverRain, sampleScalar } from "../src/lib/field.ts";
+import { MAP_HORIZON_HOURS } from "../src/lib/time.ts";
 
 function gridAt(values: number[], cols: number) {
   return (col: number, row: number) => values[row * cols + col] ?? 0;
@@ -42,3 +43,21 @@ const jumps = steps.filter((v, i) => i > 0 && Math.abs(v - steps[i - 1]) > 1.6).
 assert.equal(jumps, 0, `rounded margin has no hard jumps, steps=${steps.map((v) => v.toFixed(2)).join(",")}`);
 
 console.log("precip sample checks ok");
+
+const now = Date.parse("2026-08-21T10:00:00Z");
+const clipped = clipFieldToHorizon(
+  {
+    cols: 1,
+    rows: 1,
+    times: ["2026-08-21T10:00:00Z", "2026-08-21T15:00:00Z", "2026-08-21T22:00:00Z", "2026-08-22T10:00:00Z"],
+    rain: new Float32Array([1, 2, 3, 4]),
+    rainPeaks: new Float32Array([1, 2, 3, 4]),
+    cloud: new Float32Array([0.4, 0.5, 0.6, 0.7]),
+    cloudPeaks: new Float32Array([0.4, 0.5, 0.6, 0.7]),
+  },
+  now,
+);
+assert.deepEqual(clipped.times, ["2026-08-21T10:00:00Z", "2026-08-21T15:00:00Z", "2026-08-21T22:00:00Z"]);
+assert.equal(clipped.rain[1], 2);
+assert.ok(clipped.times.length <= MAP_HORIZON_HOURS + 1);
+console.log("horizon clip checks ok");

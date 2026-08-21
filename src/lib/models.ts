@@ -1,4 +1,5 @@
 import type { Model, ModelId } from "./types";
+import { MAP_HORIZON_HOURS } from "./time";
 
 /**
  * How to add a model:
@@ -82,7 +83,6 @@ export function isModelId(value: string): value is ModelId {
   return value in MODELS;
 }
 
-export function horizonLabel(id: ModelId): string {
-  const hours = MODELS[id].forecastHours;
-  return hours < 72 ? `${hours} h` : `${Math.round(hours / 24)} d`;
+export function horizonLabel(): string {
+  return `${MAP_HORIZON_HOURS} h`;
 }

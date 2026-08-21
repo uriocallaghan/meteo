@@ -1,5 +1,6 @@
 import { colorForCloud, colorForCloudStroke, colorForMm, CLOUD_THRESHOLD, RAIN_THRESHOLD } from "./colors";
 import { BOUNDS, FINE_GRID, cellLatLon } from "./geo";
+import { inMapHorizon, MAP_HORIZON_HOURS, splitNearNow } from "./time";
 import type { Grid, PointForecast, WeatherField } from "./types";
 
 function positive(raw: unknown): number {
@@ -146,6 +147,36 @@ export function packWeatherFromSeries(
     cloud,
     cloudPeaks,
   });
+}
+
+export function clipFieldToHorizon(field: WeatherField, now = Date.now()): WeatherField {
+  let keep = field.times.map((_, i) => i).filter((i) => inMapHorizon(Date.parse(field.times[i]), now));
+  if (keep.length === 0) {
+    const { first } = splitNearNow(field.times, (iso) => Date.parse(iso), MAP_HORIZON_HOURS);
+    const want = new Set(first);
+    keep = field.times.map((iso, i) => (want.has(iso) ? i : -1)).filter((i) => i >= 0);
+  }
+  if (keep.length === 0 || keep.length === field.times.length) return field;
+  const n = field.cols * field.rows;
+  const rain = new Float32Array(keep.length * n);
+  const cloud = new Float32Array(keep.length * n);
+  const rainPeaks = new Float32Array(keep.length);
+  const cloudPeaks = new Float32Array(keep.length);
+  keep.forEach((src, dst) => {
+    rain.set(field.rain.subarray(src * n, src * n + n), dst * n);
+    cloud.set(field.cloud.subarray(src * n, src * n + n), dst * n);
+    rainPeaks[dst] = field.rainPeaks[src];
+    cloudPeaks[dst] = field.cloudPeaks[src];
+  });
+  return {
+    cols: field.cols,
+    rows: field.rows,
+    times: keep.map((i) => field.times[i]),
+    rain,
+    rainPeaks,
+    cloud,
+    cloudPeaks,
+  };
 }
 
 function clamp(v: number, min: number, max: number): number {

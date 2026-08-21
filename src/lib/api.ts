@@ -7,9 +7,10 @@ import {
   gridForSpacing,
   gridPoints,
 } from "./geo";
-import { packWeatherFromSeries } from "./field";
+import { clipFieldToHorizon, packWeatherFromSeries } from "./field";
 import { fetchMeteocatField } from "./meteocat";
 import { mapPool } from "./pool";
+import { MAP_HORIZON_HOURS } from "./time";
 import type { Grid, Model, PointForecast, WeatherField } from "./types";
 
 const FORECAST_URL = "https://api.open-meteo.com/v1/forecast";
@@ -63,7 +64,7 @@ export async function fetchPointForecast(
   url.searchParams.set("longitude", lon.toFixed(4));
   url.searchParams.set("hourly", "precipitation,snowfall,weather_code,temperature_2m");
   url.searchParams.set("models", model.apiModel);
-  url.searchParams.set("forecast_hours", String(Math.min(model.forecastHours, 48)));
+  url.searchParams.set("forecast_hours", String(MAP_HORIZON_HOURS));
   url.searchParams.set("timezone", "Europe/Madrid");
   url.searchParams.set("cell_selection", "nearest");
   url.searchParams.set("elevation", "nan");
@@ -102,7 +103,7 @@ async function fetchChunk(
     `longitude=${points.map((p) => p.lon.toFixed(2)).join(",")}`,
     "hourly=precipitation,cloud_cover",
     `models=${model.mapApiModel ?? model.apiModel}`,
-    `forecast_hours=${model.forecastHours}`,
+    `forecast_hours=${MAP_HORIZON_HOURS}`,
     "timezone=UTC",
     "cell_selection=nearest",
     "elevation=nan",
@@ -142,11 +143,13 @@ async function fetchField(model: Model, grid: Grid, signal?: AbortSignal): Promi
   });
   const times = toIsoTimes(rows.find((row) => row?.hourly?.time?.length)?.hourly?.time ?? []);
   if (times.length === 0) throw new Error("Field empty");
-  return packWeatherFromSeries(
-    times,
-    rows.map((row) => row.hourly?.precipitation ?? []),
-    rows.map((row) => row.hourly?.cloud_cover ?? []),
-    grid,
+  return clipFieldToHorizon(
+    packWeatherFromSeries(
+      times,
+      rows.map((row) => row.hourly?.precipitation ?? []),
+      rows.map((row) => row.hourly?.cloud_cover ?? []),
+      grid,
+    ),
   );
 }
 

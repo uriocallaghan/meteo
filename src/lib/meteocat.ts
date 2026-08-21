@@ -1,9 +1,9 @@
 import { isAbort } from "./abort";
-import { packWeather } from "./field";
+import { packWeather, clipFieldToHorizon } from "./field";
 import { NATIVE_MAX_CELLS, gridForDegrees } from "./geo";
 import { parseGeotiff, sampleRasterNearest, type GeoRaster } from "./geotiff";
 import { mapPool } from "./pool";
-import { splitNearNow } from "./time";
+import { inMapHorizon, MAP_HORIZON_HOURS, splitNearNow } from "./time";
 import type { WeatherField } from "./types";
 
 const BASE = "/proxy/meteocat";
@@ -11,7 +11,6 @@ const MODEL = "WRF03";
 const FIRST_HOUR = 1;
 const LAST_HOUR = 72;
 const DEG = 0.025;
-const FIRST_WAVE = 16;
 
 type Frame = { hour: number; prec: GeoRaster; cloud: GeoRaster | null };
 
@@ -109,13 +108,14 @@ export async function fetchMeteocatField(
 ): Promise<WeatherField> {
   const { cycle, run } = await latestCycle(signal);
   const hours = Array.from({ length: LAST_HOUR - FIRST_HOUR + 1 }, (_, i) => FIRST_HOUR + i);
-  const { first, rest } = splitNearNow(hours, (hour) => run.getTime() + hour * 3600_000, FIRST_WAVE);
-  const near = await loadHours(cycle, first, signal);
-  if (near.length < 4) throw new Error("Meteocat WRF is unavailable");
-  onPartial?.(packFrames(run, near));
-  if (rest.length === 0) return packFrames(run, near);
-  const later = await loadHours(cycle, rest, signal);
-  const kept = [...near, ...later];
-  if (kept.length < 8) throw new Error("Meteocat WRF is unavailable");
-  return packFrames(run, kept);
+  const inWindow = hours.filter((hour) => inMapHorizon(run.getTime() + hour * 3600_000));
+  const load =
+    inWindow.length >= 4
+      ? inWindow
+      : splitNearNow(hours, (hour) => run.getTime() + hour * 3600_000, MAP_HORIZON_HOURS).first;
+  const kept = await loadHours(cycle, load, signal);
+  if (kept.length < 4) throw new Error("Meteocat WRF is unavailable");
+  const field = clipFieldToHorizon(packFrames(run, kept));
+  onPartial?.(field);
+  return field;
 }
