@@ -47,7 +47,7 @@ function addRain(map: maplibregl.Map, canvas: HTMLCanvasElement, beforeId?: stri
       id: RAIN_LAYER,
       type: "raster",
       source: RAIN,
-      paint: { "raster-opacity": 1, "raster-fade-duration": 0, "raster-resampling": "nearest" },
+      paint: { "raster-opacity": 1, "raster-fade-duration": 0, "raster-resampling": "linear" },
     },
     beforeId,
   );

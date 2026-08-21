@@ -106,9 +106,46 @@ function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
 }
 
+export function denoiseLayer(
+  src: Float32Array,
+  offset: number,
+  cols: number,
+  rows: number,
+  threshold: number,
+): Float32Array {
+  const out = new Float32Array(cols * rows);
+  for (let row = 0; row < rows; row += 1) {
+    for (let col = 0; col < cols; col += 1) {
+      const i = row * cols + col;
+      const v = src[offset + i];
+      if (v < threshold) continue;
+      let neighbor = false;
+      for (let dy = -1; dy <= 1 && !neighbor; dy += 1) {
+        for (let dx = -1; dx <= 1; dx += 1) {
+          if (dx === 0 && dy === 0) continue;
+          const c = col + dx;
+          const r = row + dy;
+          if (c < 0 || r < 0 || c >= cols || r >= rows) continue;
+          if (src[offset + r * cols + c] >= threshold) {
+            neighbor = true;
+            break;
+          }
+        }
+      }
+      if (neighbor) out[i] = v;
+    }
+  }
+  return out;
+}
+
+function smoothstep(t: number): number {
+  const x = clamp(t, 0, 1);
+  return x * x * (3 - 2 * x);
+}
+
 /**
- * Bilinear inside the feature; nearest-neighbour on the edge so rain/cloud
- * does not bleed into empty cells (the old bicubic path painted 18 km blobs).
+ * Bilinear intensity, with a rounded occupancy falloff at wet/dry edges.
+ * Interior cells keep full detail; margins follow a smooth contour instead of stair-steps.
  */
 export function sampleScalar(
   at: (col: number, row: number) => number,
@@ -128,20 +165,20 @@ export function sampleScalar(
   const b = at(x1, y0);
   const c = at(x0, y1);
   const d = at(x1, y1);
-  const hit =
-    (a >= threshold ? 1 : 0) +
-    (b >= threshold ? 1 : 0) +
-    (c >= threshold ? 1 : 0) +
-    (d >= threshold ? 1 : 0);
-  if (hit === 0) return 0;
-  const tx = x - col;
-  const ty = y - row;
-  if (hit <= 2) {
-    return tx < 0.5 ? (ty < 0.5 ? a : c) : ty < 0.5 ? b : d;
-  }
-  const top = a * (1 - tx) + b * tx;
-  const bottom = c * (1 - tx) + d * tx;
-  return Math.max(0, top * (1 - ty) + bottom * ty);
+  const oa = a >= threshold ? 1 : 0;
+  const ob = b >= threshold ? 1 : 0;
+  const oc = c >= threshold ? 1 : 0;
+  const od = d >= threshold ? 1 : 0;
+  const cover = oa + ob + oc + od;
+  if (cover === 0) return 0;
+  const tx = clamp(x - col, 0, 1);
+  const ty = clamp(y - row, 0, 1);
+  const occupancy = (oa * (1 - tx) + ob * tx) * (1 - ty) + (oc * (1 - tx) + od * tx) * ty;
+  if (occupancy < 0.06) return 0;
+  const value = (a * (1 - tx) + b * tx) * (1 - ty) + (c * (1 - tx) + d * tx) * ty;
+  if (cover === 4) return Math.max(0, value);
+  const intensity = value / occupancy;
+  return Math.max(0, intensity * smoothstep(occupancy));
 }
 
 export function samplePrecip(
@@ -213,8 +250,10 @@ export function paintField(canvas: HTMLCanvasElement, field: WeatherField | null
   const hasCloud = field.cloudPeaks[t] >= CLOUD_THRESHOLD;
   if (!hasRain && !hasCloud) return false;
   const offset = t * field.cols * field.rows;
-  const rainAt = (col: number, row: number) => field.rain[offset + row * field.cols + col];
-  const cloudAt = (col: number, row: number) => field.cloud[offset + row * field.cols + col];
+  const rainGrid = hasRain ? denoiseLayer(field.rain, offset, field.cols, field.rows, RAIN_THRESHOLD) : null;
+  const cloudGrid = hasCloud ? denoiseLayer(field.cloud, offset, field.cols, field.rows, CLOUD_THRESHOLD) : null;
+  const rainAt = (col: number, row: number) => rainGrid![row * field.cols + col];
+  const cloudAt = (col: number, row: number) => cloudGrid![row * field.cols + col];
   const image = ctx.createImageData(width, height);
   const cloudy = hasCloud ? new Uint8Array(width * height) : null;
   const raining = hasRain ? new Uint8Array(width * height) : null;
