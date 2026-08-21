@@ -70,6 +70,24 @@ export function signedHourLabel(iso: string, now = Date.now()): string {
   return h > 0 ? `+${h}` : `${h}`;
 }
 
+/** 0–1 position of `now` along an hourly timeline, interpolating between frames. */
+export function nowFraction(times: string[], now = Date.now()): number {
+  const n = times.length;
+  if (n <= 1) return 0;
+  if (now <= Date.parse(times[0])) return 0;
+  if (now >= Date.parse(times[n - 1])) return 1;
+  for (let i = 0; i < n - 1; i += 1) {
+    const a = Date.parse(times[i]);
+    const b = Date.parse(times[i + 1]);
+    if (now <= b) {
+      const span = Math.max(1, b - a);
+      const t = Math.min(1, Math.max(0, (now - a) / span));
+      return (i + t) / (n - 1);
+    }
+  }
+  return 1;
+}
+
 /** Keep chronological order; first slice is the `take` items closest to now. */
 export function splitNearNow<T>(items: T[], timeMs: (item: T) => number, take: number): { first: T[]; rest: T[] } {
   if (items.length <= take) return { first: items, rest: [] };
