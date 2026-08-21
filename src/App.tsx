@@ -34,7 +34,7 @@ export function App() {
   const [essayOpen, setEssayOpen] = useState(false);
   const [retry, setRetry] = useState(0);
   const cache = useRef(new Map<ModelId, WeatherField>());
-  const dockRef = useRef<HTMLElement>(null);
+  const dockRef = useRef<HTMLDivElement>(null);
   const topRef = useRef<HTMLElement>(null);
   const attempts = useRef(0);
   const lastModel = useRef(modelId);
@@ -249,7 +249,6 @@ export function App() {
             </button>
           </div>
         </div>
-        <ModelSwitch lang={lang} value={modelId} onChange={setModelId} />
       </header>
       {status === "ready" ? <Clock lang={lang} iso={iso} peak={peak} /> : null}
       <Legend lang={lang} />
@@ -274,26 +273,31 @@ export function App() {
           )}
         </div>
       ) : null}
-      <footer className="dock" ref={dockRef}>
-        <div className="dock-row">
-          {field ? (
-            <HourStepper lang={lang} index={clamped} count={hourCount} onChange={stepHour} onNow={goNow} />
-          ) : null}
+      <div className="bottom-stack" ref={dockRef}>
+        <div className="model-panel">
+          <ModelSwitch lang={lang} value={modelId} onChange={setModelId} />
         </div>
-        {field ? (
-          <HourRail lang={lang} times={field.times} peaks={field.rainPeaks} index={clamped} onChange={stepHour} />
-        ) : null}
-        <p className="credit">
-          {copy[modelId]} · {model.agency} · {model.resolutionKm} km
+        <footer className="dock">
+          <div className="dock-row">
+            {field ? (
+              <HourStepper lang={lang} index={clamped} count={hourCount} onChange={stepHour} onNow={goNow} />
+            ) : null}
+          </div>
           {field ? (
-            <span>
-              {" "}
-              · {wetHours} {copy.withRain}
-            </span>
+            <HourRail lang={lang} times={field.times} peaks={field.rainPeaks} index={clamped} onChange={stepHour} />
           ) : null}
-          <span> · {copy.credit}</span>
-        </p>
-      </footer>
+          <p className="credit">
+            {copy[modelId]} · {model.agency} · {model.resolutionKm} km
+            {field ? (
+              <span>
+                {" "}
+                · {wetHours} {copy.withRain}
+              </span>
+            ) : null}
+            <span> · {copy.credit}</span>
+          </p>
+        </footer>
+      </div>
       {place ? (
         <PlaceSheet
           lang={lang}

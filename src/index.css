@@ -8,8 +8,8 @@
   --serif:"Fraunces", "Iowan Old Style", "Palatino Linotype", Palatino, serif;
   --track-ui:-.045em;
   --accent:#e4572e;
-  --dock-h:148px;
-  --top-h:88px
+  --dock-h:220px;
+  --top-h:44px
 }
 
 * {
@@ -70,7 +70,7 @@ button {
   border-radius:2px!important
 }
 
-.topbar,.clock,.legend,.status,.dry-note,.dock,.sheet,.essay {
+.topbar,.clock,.legend,.status,.dry-note,.bottom-stack,.sheet,.essay {
   z-index:3;
   position:absolute
 }
@@ -79,15 +79,11 @@ button {
   pointer-events:none
 }
 
-.topbar button,.status button,.dry-note button,.legend,.dock,.sheet,.essay {
+.topbar button,.status button,.dry-note button,.legend,.bottom-stack,.sheet,.essay {
   pointer-events:auto
 }
 
 .topbar {
-  flex-direction:column;
-  align-items:stretch;
-  gap:8px;
-  display:flex;
   top:12px;
   left:14px;
   right:14px
@@ -260,16 +256,31 @@ button {
   font-size:12.5px
 }
 
-.dock {
+.bottom-stack {
   z-index:4;
-  background:var(--glass);
-  border:1px solid var(--line);
-  -webkit-backdrop-filter:blur(20px)saturate(1.08);
-  backdrop-filter:blur(20px)saturate(1.08);
-  padding:12px 14px 10px;
+  flex-direction:column;
+  gap:8px;
+  display:flex;
+  pointer-events:none;
   bottom:14px;
   left:14px;
   right:14px
+}
+
+.model-panel,.dock {
+  pointer-events:auto;
+  background:var(--glass);
+  border:1px solid var(--line);
+  -webkit-backdrop-filter:blur(20px)saturate(1.08);
+  backdrop-filter:blur(20px)saturate(1.08)
+}
+
+.model-panel {
+  padding:4px
+}
+
+.dock {
+  padding:12px 14px 10px
 }
 
 .dock-row {
@@ -290,31 +301,16 @@ button {
 .model-switch {
   gap: 2px;
   display: flex;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  pointer-events: auto;
-  background: var(--glass);
-  border: 1px solid var(--line);
-  -webkit-backdrop-filter: blur(20px) saturate(1.08);
-  backdrop-filter: blur(20px) saturate(1.08);
-  padding: 3px;
-  scrollbar-width: none;
-}
-
-.model-switch::-webkit-scrollbar {
-  display: none;
+  flex-wrap: wrap;
+  pointer-events: auto
 }
 
 .model-switch button {
-  flex: 0 0 auto;
+  flex: 1 1 7.2rem;
+  min-width: 0;
   text-align: left;
   border: 1px solid #0000;
-  padding: 4px 8px 3px;
-}
-
-.model-switch .model-meta {
-  display: none;
+  padding: 5px 8px 4px
 }
 
 .model-switch button.is-active {
@@ -724,7 +720,7 @@ button {
 }
 
 @media (width<=820px) {
-  .topbar {
+  .topbar,.bottom-stack {
     left:16px;
     right:16px
   }

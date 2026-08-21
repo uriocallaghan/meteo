@@ -19,7 +19,7 @@ export const FIT_BOUNDS: [[number, number], [number, number]] = [
   [3.15, 43.3],
 ];
 
-export const MAP_PADDING = { top: 96, bottom: 148, left: 24, right: 24 };
+export const MAP_PADDING = { top: 56, bottom: 220, left: 24, right: 24 };
 export const DEFAULT_ZOOM = 7.4;
 export const MIN_ZOOM = 6.4;
 export const MAX_ZOOM = 12.5;

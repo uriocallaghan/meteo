@@ -1,6 +1,18 @@
+import type { Copy } from "../lib/copy";
 import { t } from "../lib/copy";
-import { horizonLabel, MODELS, MODEL_ORDER } from "../lib/models";
+import { MODEL_ORDER } from "../lib/models";
 import type { Lang, ModelId } from "../lib/types";
+
+const WHY: Record<ModelId, keyof Copy> = {
+  arome: "aromeWhy",
+  meteocat: "meteocatWhy",
+  aemet: "aemetWhy",
+  arpege: "arpegeWhy",
+  icon: "iconWhy",
+  ukmo: "ukmoWhy",
+  ifs: "ifsWhy",
+  gfs: "gfsWhy",
+};
 
 export function ModelSwitch({
   lang,
@@ -24,9 +36,7 @@ export function ModelSwitch({
           onClick={() => onChange(id)}
         >
           <span className="model-name">{copy[id]}</span>
-          <span className="model-meta">
-            {MODELS[id].resolutionKm} km · {horizonLabel(id)}
-          </span>
+          <span className="model-meta">{copy[WHY[id]]}</span>
         </button>
       ))}
     </div>
