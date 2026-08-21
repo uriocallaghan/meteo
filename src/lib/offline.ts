@@ -6,5 +6,10 @@ let registered = false;
 export function enableOffline(): void {
   if (registered || navigator.webdriver) return;
   registered = true;
-  registerSW({ immediate: true });
+  const update = registerSW({
+    immediate: true,
+    onNeedRefresh() {
+      update(true);
+    },
+  });
 }

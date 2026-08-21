@@ -15,6 +15,7 @@ export const MODELS: Record<ModelId, Model> = {
     id: "arome",
     source: "open-meteo",
     apiModel: "meteofrance_arome_france_hd",
+    mapApiModel: "meteofrance_arome_france",
     agency: "Météo-France",
     resolutionKm: 1.3,
     forecastHours: 48,

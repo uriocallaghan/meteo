@@ -101,7 +101,7 @@ async function fetchChunk(
     `latitude=${points.map((p) => p.lat.toFixed(2)).join(",")}`,
     `longitude=${points.map((p) => p.lon.toFixed(2)).join(",")}`,
     "hourly=precipitation,cloud_cover",
-    `models=${model.apiModel}`,
+    `models=${model.mapApiModel ?? model.apiModel}`,
     `forecast_hours=${model.forecastHours}`,
     "timezone=UTC",
     "cell_selection=nearest",

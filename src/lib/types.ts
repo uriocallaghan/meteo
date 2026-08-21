@@ -17,6 +17,8 @@ export type Model = {
   id: ModelId;
   source: ModelSource;
   apiModel?: string;
+  /** Open-Meteo id for the map field when it differs from the point API (e.g. AROME HD has no cloud_cover). */
+  mapApiModel?: string;
   agency: string;
   resolutionKm: number;
   forecastHours: number;

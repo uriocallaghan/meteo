@@ -19,7 +19,7 @@ import type { Lang, ModelId, Place, PointForecast, WeatherField } from "./lib/ty
 
 function readModel(): ModelId {
   const stored = localStorage.getItem("meteo-model");
-  return stored && isModelId(stored) ? stored : "arome";
+  return stored && isModelId(stored) ? stored : "meteocat";
 }
 
 export function App() {
