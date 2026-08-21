@@ -98,7 +98,7 @@ function packFrames(run: Date, kept: Frame[]): WeatherField {
     (t, lat, lon) => {
       const raster = kept[t].cloud;
       if (!raster) return 0;
-      return Math.min(1, sampleRasterNearest(raster, lon, lat));
+      return sampleRasterNearest(raster, lon, lat);
     },
   );
 }

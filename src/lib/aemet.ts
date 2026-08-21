@@ -162,7 +162,7 @@ function packAemet(
       if (!cloudBox) return 0;
       const frame = cloudAt.get(times[t]);
       if (!frame) return 0;
-      return Math.min(1, samplePng(frame, lon, lat, cloudBox, cloudStops) / 100);
+      return samplePng(frame, lon, lat, cloudBox, cloudStops);
     },
   );
 }

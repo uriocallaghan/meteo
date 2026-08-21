@@ -37,14 +37,8 @@ export function packWeather(
   sampleCloud: (timeIndex: number, lat: number, lon: number) => number,
 ): WeatherField {
   const rain = packLayer(times, grid, sampleRain);
-  const cloud = packLayer(times, grid, sampleCloud);
-  for (let i = 0; i < cloud.values.length; i += 1) {
-    if (cloud.values[i] > 1) cloud.values[i] = 1;
-  }
-  for (let t = 0; t < times.length; t += 1) {
-    if (cloud.peaks[t] > 1) cloud.peaks[t] = 1;
-  }
-  return {
+  const cloud = packLayer(times, grid, (t, lat, lon) => asCloudFraction(sampleCloud(t, lat, lon)));
+  return applyCloudsOverRain({
     cols: grid.cols,
     rows: grid.rows,
     times,
@@ -52,7 +46,59 @@ export function packWeather(
     rainPeaks: rain.peaks,
     cloud: cloud.values,
     cloudPeaks: cloud.peaks,
-  };
+  });
+}
+
+function asCloudFraction(raw: number): number {
+  if (!Number.isFinite(raw) || raw <= 0) return 0;
+  return raw > 1.5 ? Math.min(1, raw / 100) : Math.min(1, raw);
+}
+
+/** Rain implies cloud: lift cover on wet cells and a one-cell halo around them. */
+export function ensureCloudsOverRain(
+  rain: Float32Array,
+  cloud: Float32Array,
+  cols: number,
+  rows: number,
+  frames = 1,
+): void {
+  const n = cols * rows;
+  for (let t = 0; t < frames; t += 1) {
+    const off = t * n;
+    const bump = new Float32Array(n);
+    for (let row = 0; row < rows; row += 1) {
+      for (let col = 0; col < cols; col += 1) {
+        const i = row * cols + col;
+        if (rain[off + i] < RAIN_THRESHOLD) continue;
+        bump[i] = Math.max(bump[i], 0.82);
+        for (let dy = -1; dy <= 1; dy += 1) {
+          for (let dx = -1; dx <= 1; dx += 1) {
+            if (dx === 0 && dy === 0) continue;
+            const c = col + dx;
+            const r = row + dy;
+            if (c < 0 || r < 0 || c >= cols || r >= rows) continue;
+            const j = r * cols + c;
+            bump[j] = Math.max(bump[j], 0.55);
+          }
+        }
+      }
+    }
+    for (let i = 0; i < n; i += 1) {
+      if (bump[i] > cloud[off + i]) cloud[off + i] = bump[i];
+    }
+  }
+}
+
+function applyCloudsOverRain(field: WeatherField): WeatherField {
+  ensureCloudsOverRain(field.rain, field.cloud, field.cols, field.rows, field.times.length);
+  const n = field.cols * field.rows;
+  for (let t = 0; t < field.times.length; t += 1) {
+    let peak = 0;
+    const off = t * n;
+    for (let i = 0; i < n; i += 1) if (field.cloud[off + i] > peak) peak = field.cloud[off + i];
+    field.cloudPeaks[t] = Math.min(1, peak);
+  }
+  return field;
 }
 
 export function packWeatherFromSeries(
@@ -82,7 +128,7 @@ export function packWeatherFromSeries(
     for (let i = 0; i < n; i += 1) {
       const mm = positive(rainSeries[i]?.[t]);
       const cover = positive(cloudSeries[i]?.[t]);
-      const fraction = cover > 1.5 ? Math.min(1, cover / 100) : Math.min(1, cover);
+      const fraction = asCloudFraction(cover);
       rain[u * n + i] = mm;
       cloud[u * n + i] = fraction;
       if (mm > rainPeak) rainPeak = mm;
@@ -91,7 +137,7 @@ export function packWeatherFromSeries(
     rainPeaks[u] = rainPeak;
     cloudPeaks[u] = cloudPeak;
   }
-  return {
+  return applyCloudsOverRain({
     cols: grid.cols,
     rows: grid.rows,
     times: used.map((t) => times[t]),
@@ -99,7 +145,7 @@ export function packWeatherFromSeries(
     rainPeaks,
     cloud,
     cloudPeaks,
-  };
+  });
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -251,11 +297,12 @@ export function paintField(canvas: HTMLCanvasElement, field: WeatherField | null
   if (!hasRain && !hasCloud) return false;
   const offset = t * field.cols * field.rows;
   const rainGrid = hasRain ? denoiseLayer(field.rain, offset, field.cols, field.rows, RAIN_THRESHOLD) : null;
-  const cloudGrid = hasCloud ? denoiseLayer(field.cloud, offset, field.cols, field.rows, CLOUD_THRESHOLD) : null;
+  const cloudGrid = denoiseLayer(field.cloud, offset, field.cols, field.rows, CLOUD_THRESHOLD);
+  if (rainGrid) ensureCloudsOverRain(rainGrid, cloudGrid, field.cols, field.rows);
   const rainAt = (col: number, row: number) => rainGrid![row * field.cols + col];
-  const cloudAt = (col: number, row: number) => cloudGrid![row * field.cols + col];
+  const cloudAt = (col: number, row: number) => cloudGrid[row * field.cols + col];
   const image = ctx.createImageData(width, height);
-  const cloudy = hasCloud ? new Uint8Array(width * height) : null;
+  const cloudy = new Uint8Array(width * height);
   const raining = hasRain ? new Uint8Array(width * height) : null;
   for (let y = 0; y < height; y += 1) {
     const v = (y + 0.5) / height;
@@ -265,14 +312,15 @@ export function paintField(canvas: HTMLCanvasElement, field: WeatherField | null
       const u = (x + 0.5) / width;
       const gx = u * (field.cols - 1);
       const fade = fadeY * edgeFade(u);
-      const cover = hasCloud ? sampleScalar(cloudAt, field.cols, field.rows, gx, gy, CLOUD_THRESHOLD) : 0;
       const mm = hasRain ? samplePrecip(rainAt, field.cols, field.rows, gx, gy) : 0;
+      let cover = sampleScalar(cloudAt, field.cols, field.rows, gx, gy, CLOUD_THRESHOLD);
+      if (mm >= RAIN_THRESHOLD) cover = Math.max(cover, 0.82);
       let r = 0;
       let g = 0;
       let b = 0;
       let a = 0;
       if (cover >= CLOUD_THRESHOLD) {
-        if (cloudy) cloudy[y * width + x] = 1;
+        cloudy[y * width + x] = 1;
         const cloud = colorForCloud(cover);
         r = cloud[0];
         g = cloud[1];
