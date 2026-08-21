@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "deploy": "npm run build && npx netlify-cli deploy --prod --dir=dist --site meteo-uriocallaghan"
+    "deploy": "npm run build && npx netlify-cli deploy --prod --dir=dist --site 152dc327-02a9-4d19-abe6-ede44ce8d711"
   },
   "dependencies": {
     "maplibre-gl": "^5.6.1",
