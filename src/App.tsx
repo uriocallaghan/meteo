@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { isAbort } from "./lib/abort";
 import { RAIN_THRESHOLD } from "./lib/colors";
 import { LANGS, readLang, t } from "./lib/copy";
@@ -64,7 +64,7 @@ export function App() {
     localStorage.setItem("meteo-model", modelId);
   }, [modelId]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const ac = new AbortController();
     const apply = (next: FieldResult) => {
       if (ac.signal.aborted || next.field.times.length === 0) return;

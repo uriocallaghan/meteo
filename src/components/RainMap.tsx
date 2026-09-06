@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import type maplibregl from "maplibre-gl";
 import { paintField } from "../lib/field";
 import {
@@ -27,6 +27,8 @@ const PLACES_LABEL = "places-label";
 const INITIAL_OVERLAY_PIXELS = 150_000;
 const MAX_OVERLAY_PIXELS = 1_000_000;
 const OVERLAY_ASPECT = 6.6 / 3.1;
+/** First paint stays small so cached weather can appear before the full raster is ready. */
+const PREVIEW_OVERLAY_WIDTH = 360;
 
 function markOverlayReady(painted: boolean) {
   if (painted && performance.getEntriesByName("meteo-overlay-ready").length === 0) {
@@ -158,6 +160,9 @@ export function RainMap({ field, timeIndex, onSelect }: Props) {
   );
   const paintIdRef = useRef(0);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const bootMapRef = useRef<() => void>(() => {});
+  const fullPassRef = useRef(0);
   const fullResolutionRef = useRef(false);
   if (!canvasRef.current) {
     const canvas = document.createElement("canvas");
@@ -165,6 +170,33 @@ export function RainMap({ field, timeIndex, onSelect }: Props) {
     canvas.height = Math.round(canvas.width / OVERLAY_ASPECT);
     canvasRef.current = canvas;
   }
+  if (!previewCanvasRef.current) {
+    const preview = document.createElement("canvas");
+    preview.width = PREVIEW_OVERLAY_WIDTH;
+    preview.height = Math.max(1, Math.round(PREVIEW_OVERLAY_WIDTH / OVERLAY_ASPECT));
+    previewCanvasRef.current = preview;
+  }
+
+  const applyOverlay = (painted: boolean) => {
+    markOverlayReady(painted);
+    if (containerRef.current) containerRef.current.dataset.overlay = painted ? "weather" : "none";
+    const map = mapRef.current;
+    if (map && readyRef.current) refreshRain(map);
+  };
+
+  const renderPreview = () => {
+    const dest = canvasRef.current!;
+    const preview = previewCanvasRef.current!;
+    const painted = paintField(preview, fieldRef.current, timeRef.current);
+    const ctx = dest.getContext("2d");
+    if (ctx) {
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "low";
+      ctx.clearRect(0, 0, dest.width, dest.height);
+      if (painted) ctx.drawImage(preview, 0, 0, dest.width, dest.height);
+    }
+    applyOverlay(painted);
+  };
 
   const render = () => {
     const canvas = canvasRef.current!;
@@ -180,11 +212,16 @@ export function RainMap({ field, timeIndex, onSelect }: Props) {
       }
       return;
     }
-    const painted = paintField(canvas, fieldRef.current, timeRef.current);
-    markOverlayReady(painted);
-    if (containerRef.current) containerRef.current.dataset.overlay = painted ? "weather" : "none";
-    const map = mapRef.current;
-    if (map && readyRef.current) refreshRain(map);
+    if (fullPassRef.current) cancelAnimationFrame(fullPassRef.current);
+    fullPassRef.current = requestAnimationFrame(() => {
+      fullPassRef.current = 0;
+      if (workerRef.current) {
+        render();
+        return;
+      }
+      const painted = paintField(canvas, fieldRef.current, timeRef.current);
+      applyOverlay(painted);
+    });
   };
 
   useEffect(() => {
@@ -233,88 +270,105 @@ export function RainMap({ field, timeIndex, onSelect }: Props) {
     };
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const container = containerRef.current;
     if (!container) return;
     let cancelled = false;
-    void (async () => {
-      const [{ default: maplibre }, style] = await Promise.all([import("maplibre-gl"), loadPaperStyle()]);
-      if (cancelled) return;
-      const map = new maplibre.Map({
-        container,
-        style,
-        center: MAP_CENTER,
-        zoom: DEFAULT_ZOOM,
-        minZoom: MIN_ZOOM,
-        maxZoom: MAX_ZOOM,
-        maxBounds: MAX_BOUNDS,
-        attributionControl: false,
-        dragRotate: false,
-        pitchWithRotate: false,
-      });
-      mapRef.current = map;
-      map.setPadding({ ...MAP_PADDING });
-      map.addControl(new maplibre.AttributionControl({ compact: true }), "bottom-right");
-      map.addControl(new maplibre.NavigationControl({ showCompass: false }), "bottom-right");
-      map.on("load", () => {
+    let started = false;
+    const boot = () => {
+      if (cancelled || started) return;
+      started = true;
+      void (async () => {
+        const [{ default: maplibre }, style] = await Promise.all([import("maplibre-gl"), loadPaperStyle()]);
         if (cancelled) return;
-        addRain(map, canvasRef.current!, firstSymbolLayerId(style));
-        addRidge(map);
-        addPlaces(map);
-        readyRef.current = true;
-        map.fitBounds(FIT_BOUNDS, { padding: { ...MAP_PADDING }, maxZoom: 8.2, duration: 0 });
-        const stamp = () => {
-          const center = map.getCenter();
-          container.dataset.lat = center.lat.toFixed(3);
-          container.dataset.lng = center.lng.toFixed(3);
-        };
-        stamp();
-        map.on("moveend", stamp);
-        refreshRain(map);
-      });
-      map.on("click", (event) => {
-        const hits = map.queryRenderedFeatures(event.point, {
-          layers: map.getLayer(PLACES_HIT) ? [PLACES_HIT] : [],
+        const map = new maplibre.Map({
+          container,
+          style,
+          center: MAP_CENTER,
+          zoom: DEFAULT_ZOOM,
+          minZoom: MIN_ZOOM,
+          maxZoom: MAX_ZOOM,
+          maxBounds: MAX_BOUNDS,
+          attributionControl: false,
+          dragRotate: false,
+          pitchWithRotate: false,
         });
-        const named = hits.length > 0 ? placeFromFeature(hits[0]) : null;
-        if (named) {
-          onSelectRef.current(named);
-          return;
-        }
-        const { lng, lat } = event.lngLat;
-        onSelectRef.current({
-          id: `tap-${lng.toFixed(3)}-${lat.toFixed(3)}`,
-          name: `${lat.toFixed(2)}° · ${lng.toFixed(2)}°`,
-          elevation: 0,
-          lat,
-          lon: lng,
-          region: regionAt(lat, lng),
-          rank: 2,
+        mapRef.current = map;
+        map.setPadding({ ...MAP_PADDING });
+        map.addControl(new maplibre.AttributionControl({ compact: true }), "bottom-right");
+        map.addControl(new maplibre.NavigationControl({ showCompass: false }), "bottom-right");
+        map.on("load", () => {
+          if (cancelled) return;
+          addRain(map, canvasRef.current!, firstSymbolLayerId(style));
+          addRidge(map);
+          addPlaces(map);
+          readyRef.current = true;
+          map.fitBounds(FIT_BOUNDS, { padding: { ...MAP_PADDING }, maxZoom: 8.2, duration: 0 });
+          const stamp = () => {
+            const center = map.getCenter();
+            container.dataset.lat = center.lat.toFixed(3);
+            container.dataset.lng = center.lng.toFixed(3);
+          };
+          stamp();
+          map.on("moveend", stamp);
+          refreshRain(map);
         });
-      });
-      map.on("mouseenter", PLACES_HIT, () => {
-        map.getCanvas().style.cursor = "pointer";
-      });
-      map.on("mouseleave", PLACES_HIT, () => {
-        map.getCanvas().style.cursor = "";
-      });
-    })();
+        map.on("click", (event) => {
+          const hits = map.queryRenderedFeatures(event.point, {
+            layers: map.getLayer(PLACES_HIT) ? [PLACES_HIT] : [],
+          });
+          const named = hits.length > 0 ? placeFromFeature(hits[0]) : null;
+          if (named) {
+            onSelectRef.current(named);
+            return;
+          }
+          const { lng, lat } = event.lngLat;
+          onSelectRef.current({
+            id: `tap-${lng.toFixed(3)}-${lat.toFixed(3)}`,
+            name: `${lat.toFixed(2)}° · ${lng.toFixed(2)}°`,
+            elevation: 0,
+            lat,
+            lon: lng,
+            region: regionAt(lat, lng),
+            rank: 2,
+          });
+        });
+        map.on("mouseenter", PLACES_HIT, () => {
+          map.getCanvas().style.cursor = "pointer";
+        });
+        map.on("mouseleave", PLACES_HIT, () => {
+          map.getCanvas().style.cursor = "";
+        });
+      })();
+    };
+    bootMapRef.current = boot;
+    const fallback = window.setTimeout(boot, 1_200);
     return () => {
       cancelled = true;
+      window.clearTimeout(fallback);
+      bootMapRef.current = () => {};
+      if (fullPassRef.current) cancelAnimationFrame(fullPassRef.current);
       readyRef.current = false;
       mapRef.current?.remove();
       mapRef.current = null;
     };
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     fieldRef.current = field;
     workerRef.current?.postMessage({ type: "field", field });
+    if (!field) {
+      render();
+      return;
+    }
+    renderPreview();
+    bootMapRef.current();
     render();
   }, [field]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     timeRef.current = timeIndex;
+    if (fieldRef.current) renderPreview();
     render();
   }, [timeIndex]);
 

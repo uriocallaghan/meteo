@@ -145,8 +145,12 @@ test("switches models and immediately restores the last valid browser field", as
   await expect(page.getByRole("tab", { name: /ICON-EU/ })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByTestId("map-canvas")).toHaveAttribute("data-overlay", "weather");
   const cachedOverlayMs = await page.evaluate(() => {
-    const started = performance.getEntriesByName("meteo-cache-restore-start").at(-1)?.startTime;
     const painted = performance.getEntriesByName("meteo-overlay-ready")[0]?.startTime;
+    const started = performance
+      .getEntriesByName("meteo-cache-restore-start")
+      .map((entry) => entry.startTime)
+      .filter((time) => painted === undefined || time <= painted)
+      .at(-1);
     if (started === undefined || painted === undefined) throw new Error("cache performance marks missing");
     return painted - started;
   });
