@@ -22,7 +22,10 @@ const PLACES_SRC = "places";
 const PLACES_HIT = "places-hit";
 const PLACES_DOT = "places-dot";
 const PLACES_LABEL = "places-label";
-const MAX_OVERLAY_PIXELS = 1_000_000;
+// The forecast grid itself is at most 8k cells; 0.3 MP is already several
+// display pixels per sample and keeps first paint below the cache budget on
+// modest phones and shared CI CPUs.
+const MAX_OVERLAY_PIXELS = 300_000;
 const OVERLAY_ASPECT = 6.6 / 3.1;
 
 function markOverlayReady(painted: boolean) {
