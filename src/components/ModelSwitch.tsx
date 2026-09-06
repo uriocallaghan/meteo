@@ -34,7 +34,7 @@ export function ModelSwitch({
       ? `${copy.updated} ${new Intl.DateTimeFormat(lang, { hour: "2-digit", minute: "2-digit" }).format(new Date(state.lastSuccessAt))}`
       : copy.error;
     if (state.stale) return `${copy.staleData} · ${updated}`;
-    if (state.status === "degraded") return `${copy.error} · ${updated}`;
+    if (state.status === "degraded") return `${copy.lowConfidence} · ${updated}`;
     return updated;
   };
   return (
