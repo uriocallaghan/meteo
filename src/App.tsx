@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isAbort } from "./lib/abort";
-import { fetchPointForecast, fetchWeatherField } from "./lib/api";
 import { RAIN_THRESHOLD } from "./lib/colors";
 import { LANGS, readLang, t } from "./lib/copy";
+import { canPrefetch, loadField, loadHealth, loadPointForecast, prefetchField, type FieldResult } from "./lib/dataClient";
 import { forecastFromField, nextWetIndex, wetHourCount } from "./lib/field";
-import { isModelId, MODELS, MODEL_ORDER } from "./lib/models";
+import { isModelId, MODELS } from "./lib/models";
 import { enableOffline } from "./lib/offline";
 import { hoursFromNow, nearestTimeIndex } from "./lib/time";
 import { Clock } from "./components/Clock";
@@ -15,17 +15,33 @@ import { ModelsEssay } from "./components/ModelsEssay";
 import { ModelSwitch } from "./components/ModelSwitch";
 import { PlaceSheet } from "./components/PlaceSheet";
 import { RainMap } from "./components/RainMap";
-import type { Lang, ModelId, Place, PointForecast, WeatherField } from "./lib/types";
+import type { FieldMeta, HealthPayload, Lang, ModelId, Place, PointForecast, WeatherField } from "./lib/types";
 
 function readModel(): ModelId {
   const stored = localStorage.getItem("meteo-model");
-  return stored && isModelId(stored) ? stored : "meteocat";
+  return stored && isModelId(stored) ? stored : "consensus";
+}
+
+function meanAgreement(field: WeatherField, timeIndex: number): number | null {
+  if (!field.agreement) return null;
+  const cells = field.cols * field.rows;
+  const offset = timeIndex * cells;
+  let sum = 0;
+  let count = 0;
+  for (let i = 0; i < cells; i += 1) {
+    if ((field.valid?.[offset + i] ?? 1) === 0) continue;
+    sum += field.agreement[offset + i];
+    count += 1;
+  }
+  return count ? Math.round((sum / count / 255) * 100) : null;
 }
 
 export function App() {
   const [lang, setLang] = useState<Lang>(readLang);
   const [modelId, setModelId] = useState<ModelId>(readModel);
   const [field, setField] = useState<WeatherField | null>(null);
+  const [meta, setMeta] = useState<FieldMeta | null>(null);
+  const [health, setHealth] = useState<HealthPayload | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [timeIndex, setTimeIndex] = useState(0);
   const [place, setPlace] = useState<Place | null>(null);
@@ -33,11 +49,9 @@ export function App() {
   const [forecastLoading, setForecastLoading] = useState(false);
   const [essayOpen, setEssayOpen] = useState(false);
   const [retry, setRetry] = useState(0);
-  const cache = useRef(new Map<ModelId, WeatherField>());
+  const cache = useRef(new Map<ModelId, FieldResult>());
   const dockRef = useRef<HTMLDivElement>(null);
   const topRef = useRef<HTMLElement>(null);
-  const attempts = useRef(0);
-  const lastModel = useRef(modelId);
   const copy = t(lang);
   const model = MODELS[modelId];
 
@@ -51,72 +65,48 @@ export function App() {
   }, [modelId]);
 
   useEffect(() => {
-    if (lastModel.current !== modelId) {
-      lastModel.current = modelId;
-      attempts.current = 0;
-    }
     const ac = new AbortController();
-    let timer = 0;
-    const apply = (next: WeatherField) => {
-      if (ac.signal.aborted || next.times.length === 0) return;
-      const prev = cache.current.get(modelId);
+    const apply = (next: FieldResult) => {
+      if (ac.signal.aborted || next.field.times.length === 0) return;
+      const prev = cache.current.get(modelId)?.field;
       cache.current.set(modelId, next);
-      setField(next);
+      setField(next.field);
+      setMeta(next.meta);
       setTimeIndex((i) => {
         const iso = prev?.times[i];
         if (iso) {
-          const at = next.times.indexOf(iso);
+          const at = next.field.times.indexOf(iso);
           if (at >= 0) return at;
         }
-        return nearestTimeIndex(next.times);
+        return nearestTimeIndex(next.field.times);
       });
       setStatus("ready");
-    };
-    const prefetchOthers = () => {
-      if (ac.signal.aborted) return;
-      void (async () => {
-        for (const id of MODEL_ORDER) {
-          if (ac.signal.aborted) return;
-          if (id === lastModel.current || cache.current.has(id)) continue;
-          try {
-            const next = await fetchWeatherField(MODELS[id], ac.signal);
-            if (!ac.signal.aborted && next.times.length > 0) cache.current.set(id, next);
-          } catch (error) {
-            if (isAbort(error, ac.signal)) return;
-          }
-        }
-      })();
     };
     const cached = cache.current.get(modelId);
     if (cached) {
-      setField(cached);
-      setTimeIndex(nearestTimeIndex(cached.times));
-      setStatus("ready");
-      prefetchOthers();
-      return () => ac.abort();
+      apply(cached);
+    } else {
+      setStatus("loading");
+      setField(null);
+      setMeta(null);
     }
-    setStatus("loading");
-    setField(null);
-    fetchWeatherField(MODELS[modelId], ac.signal, apply)
+    loadField(modelId, ac.signal, apply)
       .then((next) => {
         apply(next);
-        if (!ac.signal.aborted && next.times.length === 0) setStatus("error");
-        prefetchOthers();
       })
       .catch((error) => {
         if (isAbort(error, ac.signal)) return;
-        if (attempts.current < 2) {
-          attempts.current += 1;
-          timer = window.setTimeout(() => setRetry((n) => n + 1), 700 * attempts.current);
-          return;
-        }
-        setStatus("error");
+        if (!cache.current.has(modelId)) setStatus("error");
       });
-    return () => {
-      window.clearTimeout(timer);
-      ac.abort();
-    };
+    return () => ac.abort();
   }, [modelId, retry]);
+
+  useEffect(() => {
+    if (status !== "ready") return;
+    const ac = new AbortController();
+    void loadHealth(ac.signal).then(setHealth).catch(() => undefined);
+    return () => ac.abort();
+  }, [status, modelId]);
 
   useEffect(() => {
     if (status !== "ready") return;
@@ -126,19 +116,9 @@ export function App() {
 
   useEffect(() => {
     if (!place) return;
-    if (model.source !== "open-meteo") {
-      if (!field) {
-        setForecast(null);
-        setForecastLoading(true);
-        return;
-      }
-      setForecast(forecastFromField(field, place.lat, place.lon));
-      setForecastLoading(false);
-      return;
-    }
     const ac = new AbortController();
     setForecastLoading(true);
-    fetchPointForecast(place.lat, place.lon, model, ac.signal)
+    loadPointForecast(modelId, place.lat, place.lon, ac.signal)
       .then((next) => {
         if (ac.signal.aborted) return;
         setForecast(next);
@@ -146,10 +126,17 @@ export function App() {
       })
       .catch((error) => {
         if (isAbort(error, ac.signal)) return;
+        if (field) {
+          try {
+            setForecast(forecastFromField(field, place.lat, place.lon));
+          } catch {
+            setForecast(null);
+          }
+        }
         setForecastLoading(false);
       });
     return () => ac.abort();
-  }, [place, model, field]);
+  }, [place, modelId, field]);
 
   // The mobile layout stacks the sheet on top of the dock, so both need its height.
   useEffect(() => {
@@ -189,6 +176,13 @@ export function App() {
   const goNow = useCallback(() => {
     if (field) setTimeIndex(nearestTimeIndex(field.times));
   }, [field]);
+  const prefetchOnIntent = useCallback(
+    (id: ModelId) => {
+      if (id === modelId || !canPrefetch()) return;
+      void prefetchField(id).catch(() => undefined);
+    },
+    [modelId],
+  );
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -213,10 +207,18 @@ export function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [hourCount]);
 
-  const dry = status === "ready" && peak < RAIN_THRESHOLD;
+  const hasRisk = useMemo(() => {
+    if (!field?.risk) return null;
+    const cells = field.cols * field.rows;
+    const offset = clamped * cells;
+    for (let cell = 0; cell < cells; cell += 1) if (field.risk[offset + cell]) return true;
+    return false;
+  }, [field, clamped]);
+  const dry = status === "ready" && (hasRisk === null ? peak < RAIN_THRESHOLD : !hasRisk);
+  const agreement = field ? meanAgreement(field, clamped) : null;
 
   return (
-    <div className="app">
+    <div className="app" data-field-model={meta?.modelId ?? ""}>
       <RainMap field={field} timeIndex={clamped} onSelect={selectPlace} />
       <header className="topbar" ref={topRef}>
         <div className="topbar-row">
@@ -275,7 +277,13 @@ export function App() {
       ) : null}
       <div className="bottom-stack" ref={dockRef}>
         <div className="model-panel">
-          <ModelSwitch lang={lang} value={modelId} onChange={setModelId} />
+          <ModelSwitch
+            lang={lang}
+            value={modelId}
+            health={health?.models}
+            onIntent={prefetchOnIntent}
+            onChange={setModelId}
+          />
         </div>
         <footer className="dock">
           <div className="dock-row">
@@ -287,13 +295,20 @@ export function App() {
             <HourRail lang={lang} times={field.times} peaks={field.rainPeaks} index={clamped} onChange={stepHour} />
           ) : null}
           <p className="credit">
-            {copy[modelId]} · {model.agency} · {model.resolutionKm} km
+            {copy[modelId]} · {model.agency} · {meta?.effectiveResolutionKm ?? model.mapResolutionKm} km {copy.mapSample}
             {field ? (
               <span>
                 {" "}
                 · {wetHours} {copy.withRain}
               </span>
             ) : null}
+            {agreement !== null ? <span> · {copy.agreement} {agreement}%</span> : null}
+            {meta?.stale ? <span className="data-warning"> · {copy.staleData}</span> : null}
+            {meta?.confidence === "low" ? <span className="data-warning"> · {copy.lowConfidence}</span> : null}
+            {meta?.confidence === "fallback" ? (
+              <span className="data-warning"> · {copy.fallback}: {meta.availableModels.map((id) => copy[id]).join(", ")}</span>
+            ) : null}
+            {meta?.generatedAt ? <span> · {copy.updated} {new Intl.DateTimeFormat(lang, { hour: "2-digit", minute: "2-digit" }).format(new Date(meta.generatedAt))}</span> : null}
             <span> · {copy.credit}</span>
           </p>
         </footer>
@@ -305,7 +320,7 @@ export function App() {
           forecast={forecast}
           loading={forecastLoading}
           modelName={copy[modelId]}
-          resolutionKm={model.resolutionKm}
+          resolutionKm={meta?.effectiveResolutionKm ?? model.mapResolutionKm}
           onClose={() => setPlace(null)}
         />
       ) : null}

@@ -12,75 +12,75 @@ import { MAP_HORIZON_HOURS } from "./time";
  * 5. Add a live essay entry in `src/components/ModelsEssay.tsx`.
  */
 export const MODELS: Record<ModelId, Model> = {
+  consensus: {
+    id: "consensus",
+    source: "derived",
+    agency: "Meteo Pirineu",
+    resolutionKm: 5,
+    mapResolutionKm: 5,
+    forecastHours: 48,
+    regional: false,
+  },
   arome: {
     id: "arome",
     source: "open-meteo",
     apiModel: "meteofrance_arome_france_hd",
-    mapApiModel: "meteofrance_arome_france",
+    mapRainApiModel: "meteofrance_arome_france_hd",
+    mapCloudApiModel: "meteofrance_arome_france",
     agency: "Météo-France",
-    resolutionKm: 1.3,
+    resolutionKm: 1.5,
+    mapResolutionKm: 5,
     forecastHours: 48,
+    regional: true,
   },
   meteocat: {
     id: "meteocat",
     source: "meteocat",
     agency: "Meteocat",
     resolutionKm: 3,
+    mapResolutionKm: 3,
     forecastHours: 72,
+    regional: true,
   },
   aemet: {
     id: "aemet",
     source: "aemet",
     agency: "AEMET",
     resolutionKm: 2.5,
+    mapResolutionKm: 2.5,
     forecastHours: 48,
-  },
-  arpege: {
-    id: "arpege",
-    source: "open-meteo",
-    apiModel: "meteofrance_arpege_europe",
-    agency: "Météo-France",
-    resolutionKm: 11,
-    forecastHours: 96,
+    regional: true,
   },
   icon: {
     id: "icon",
     source: "open-meteo",
     apiModel: "icon_eu",
+    mapRainApiModel: "icon_eu",
+    mapCloudApiModel: "icon_eu",
     agency: "DWD",
     resolutionKm: 7,
+    mapResolutionKm: 7,
     forecastHours: 120,
-  },
-  ukmo: {
-    id: "ukmo",
-    source: "open-meteo",
-    apiModel: "ukmo_global_deterministic_10km",
-    agency: "UK Met Office",
-    resolutionKm: 10,
-    forecastHours: 120,
+    regional: false,
   },
   ifs: {
     id: "ifs",
     source: "open-meteo",
-    apiModel: "ecmwf_ifs025",
+    apiModel: "ecmwf_ifs",
+    mapRainApiModel: "ecmwf_ifs",
+    mapCloudApiModel: "ecmwf_ifs",
     agency: "ECMWF",
-    resolutionKm: 25,
+    resolutionKm: 9,
+    mapResolutionKm: 9,
     forecastHours: 168,
-  },
-  gfs: {
-    id: "gfs",
-    source: "open-meteo",
-    apiModel: "gfs_seamless",
-    agency: "NOAA",
-    resolutionKm: 25,
-    forecastHours: 168,
+    regional: false,
   },
 };
 
-export const MODEL_ORDER: ModelId[] = ["arome", "meteocat", "aemet", "arpege", "icon", "ukmo", "ifs", "gfs"];
+export const MODEL_ORDER: ModelId[] = ["consensus", "arome", "meteocat", "aemet", "icon", "ifs"];
 
 export function isModelId(value: string): value is ModelId {
-  return value in MODELS;
+  return Object.hasOwn(MODELS, value);
 }
 
 export function horizonLabel(): string {

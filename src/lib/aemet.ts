@@ -1,11 +1,13 @@
 import { isAbort } from "./abort";
-import { clipFieldToHorizon, packWeather } from "./field";
+import { clipFieldToHours, packWeather } from "./field";
 import { NATIVE_MAX_CELLS, gridForDegrees } from "./geo";
 import { mapPool } from "./pool";
-import { inMapHorizon, MAP_HORIZON_HOURS, splitNearNow } from "./time";
+import { MAP_HORIZON_HOURS, splitNearNow } from "./time";
 import type { WeatherField } from "./types";
+import { PNG } from "pngjs";
+import { Buffer } from "node:buffer";
 
-const BASE = "/proxy/aemet";
+const AEMET_ORIGIN = "https://www.aemet.es/es/api-eltiempo";
 const RAIN_PARAM = "61";
 const CLOUD_PARAM = "71";
 const AMBITO = "PB";
@@ -21,6 +23,11 @@ type LegendStop = {
 };
 
 type BoundsBox = { west: number; south: number; east: number; north: number };
+type RasterImage = { width: number; height: number; data: Uint8Array | Uint8ClampedArray };
+
+function aemetUrl(path: string): string {
+  return typeof window === "undefined" ? `${AEMET_ORIGIN}${path}` : `/proxy/aemet${path}`;
+}
 
 function asNumber(value: unknown): number | null {
   if (typeof value === "number" && Number.isFinite(value)) return value;
@@ -70,24 +77,28 @@ function boundsBox(raw: number[][]): BoundsBox {
 }
 
 async function loadJson<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, { signal });
+  const res = await fetch(aemetUrl(path), { signal });
   if (!res.ok) throw new Error(`AEMET ${res.status}`);
   return (await res.json()) as T;
 }
 
-async function decodePng(buffer: ArrayBuffer): Promise<ImageData> {
-  const bitmap = await createImageBitmap(new Blob([buffer], { type: "image/png" }));
-  const canvas = document.createElement("canvas");
-  canvas.width = bitmap.width;
-  canvas.height = bitmap.height;
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  if (!ctx) throw new Error("AEMET canvas");
-  ctx.drawImage(bitmap, 0, 0);
-  bitmap.close();
-  return ctx.getImageData(0, 0, canvas.width, canvas.height);
+async function decodePng(buffer: ArrayBuffer): Promise<RasterImage> {
+  if (typeof createImageBitmap !== "undefined" && typeof document !== "undefined") {
+    const bitmap = await createImageBitmap(new Blob([buffer], { type: "image/png" }));
+    const canvas = document.createElement("canvas");
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) throw new Error("AEMET canvas");
+    ctx.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    return ctx.getImageData(0, 0, canvas.width, canvas.height);
+  }
+  const decoded = PNG.sync.read(Buffer.from(buffer));
+  return { width: decoded.width, height: decoded.height, data: decoded.data };
 }
 
-function samplePng(image: ImageData, lon: number, lat: number, box: BoundsBox, stops: LegendStop[]): number {
+function samplePng(image: RasterImage, lon: number, lat: number, box: BoundsBox, stops: LegendStop[]): number {
   const x = ((lon - box.west) / (box.east - box.west)) * (image.width - 1);
   const y = ((box.north - lat) / (box.north - box.south)) * (image.height - 1);
   if (x < 0 || y < 0 || x > image.width - 1 || y > image.height - 1) return 0;
@@ -118,10 +129,10 @@ async function loadImages(
   param: string,
   timeline: TimelineEntry[],
   signal?: AbortSignal,
-): Promise<Map<string, ImageData>> {
+): Promise<Map<string, RasterImage>> {
   const images = await mapPool(timeline, 8, async ([, file]) => {
     try {
-      const res = await fetch(`${BASE}/modelo-harmonie/imagen-modelo/${param}/${AMBITO}/${file}`, { signal });
+      const res = await fetch(aemetUrl(`/modelo-harmonie/imagen-modelo/${param}/${AMBITO}/${file}`), { signal });
       if (!res.ok) return null;
       return decodePng(await res.arrayBuffer());
     } catch (error) {
@@ -129,7 +140,7 @@ async function loadImages(
       return null;
     }
   });
-  const out = new Map<string, ImageData>();
+  const out = new Map<string, RasterImage>();
   timeline.forEach(([iso], i) => {
     const image = images[i];
     if (image) out.set(new Date(iso).toISOString(), image);
@@ -139,10 +150,10 @@ async function loadImages(
 
 function packAemet(
   times: string[],
-  rainAt: Map<string, ImageData>,
+  rainAt: Map<string, RasterImage>,
   rainBox: BoundsBox,
   rainStops: LegendStop[],
-  cloudAt: Map<string, ImageData>,
+  cloudAt: Map<string, RasterImage>,
   cloudBox: BoundsBox | null,
   cloudStops: LegendStop[],
 ): WeatherField {
@@ -164,44 +175,56 @@ function packAemet(
       if (!frame) return 0;
       return samplePng(frame, lon, lat, cloudBox, cloudStops);
     },
+    (t, lat, lon) => {
+      const frame = rainAt.get(times[t]);
+      return Boolean(
+        frame &&
+          lon >= rainBox.west &&
+          lon <= rainBox.east &&
+          lat >= rainBox.south &&
+          lat <= rainBox.north,
+      );
+    },
   );
 }
 
 export async function fetchAemetField(
   signal?: AbortSignal,
   onPartial?: (field: WeatherField) => void,
+  forecastHours = MAP_HORIZON_HOURS,
 ): Promise<WeatherField> {
   const rainMetaP = loadMeta(RAIN_PARAM, signal);
-  const cloudMetaP = loadMeta(CLOUD_PARAM, signal).catch((error) => {
-    if (isAbort(error, signal)) throw error;
-    return null;
-  });
+  const cloudMetaP = loadMeta(CLOUD_PARAM, signal);
   const rainMeta = await rainMetaP;
   const cloudMeta = await cloudMetaP;
-  const inWindow = rainMeta.timeline.filter(([iso]) => inMapHorizon(Date.parse(iso)));
+  const now = Date.now();
+  const inWindow = rainMeta.timeline.filter(([iso]) => {
+    const delta = (Date.parse(iso) - now) / 36e5;
+    return delta >= -0.75 && delta <= forecastHours;
+  });
   const pick =
     inWindow.length >= 4
       ? inWindow
-      : splitNearNow(rainMeta.timeline, (entry) => Date.parse(entry[0]), MAP_HORIZON_HOURS).first;
-  const cloudPick = cloudMeta
-    ? cloudMeta.timeline.filter(([iso]) => pick.some((entry) => Date.parse(entry[0]) === Date.parse(iso)))
-    : [];
+      : splitNearNow(rainMeta.timeline, (entry) => Date.parse(entry[0]), forecastHours).first;
+  const cloudPick = cloudMeta.timeline.filter(([iso]) => pick.some((entry) => Date.parse(entry[0]) === Date.parse(iso)));
   const [rainAt, cloudAt] = await Promise.all([
     loadImages(RAIN_PARAM, pick, signal),
-    cloudMeta ? loadImages(CLOUD_PARAM, cloudPick, signal) : Promise.resolve(new Map<string, ImageData>()),
+    loadImages(CLOUD_PARAM, cloudPick, signal),
   ]);
   const times = pick.map(([iso]) => new Date(iso).toISOString()).filter((iso) => rainAt.has(iso));
   if (times.length < 4) throw new Error("AEMET images unavailable");
-  const field = clipFieldToHorizon(
+  if (times.some((iso) => !cloudAt.has(iso))) throw new Error("AEMET cloud images unavailable");
+  const field = clipFieldToHours(
     packAemet(
       times,
       rainAt,
       rainMeta.box,
       rainMeta.stops,
       cloudAt,
-      cloudMeta?.box ?? null,
-      cloudMeta?.stops ?? [],
+      cloudMeta.box,
+      cloudMeta.stops,
     ),
+    forecastHours,
   );
   onPartial?.(field);
   return field;

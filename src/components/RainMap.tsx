@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import maplibregl from "maplibre-gl";
+import type maplibregl from "maplibre-gl";
 import { paintField } from "../lib/field";
 import {
   DEFAULT_ZOOM,
@@ -22,6 +22,14 @@ const PLACES_SRC = "places";
 const PLACES_HIT = "places-hit";
 const PLACES_DOT = "places-dot";
 const PLACES_LABEL = "places-label";
+const MAX_OVERLAY_PIXELS = 1_000_000;
+const OVERLAY_ASPECT = 6.6 / 3.1;
+
+function markOverlayReady(painted: boolean) {
+  if (painted && performance.getEntriesByName("meteo-overlay-ready").length === 0) {
+    performance.mark("meteo-overlay-ready");
+  }
+}
 
 function placesGeoJSON() {
   return {
@@ -138,22 +146,97 @@ export function RainMap({ field, timeIndex, onSelect }: Props) {
   const readyRef = useRef(false);
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
+  const fieldRef = useRef(field);
+  const timeRef = useRef(timeIndex);
+  const workerRef = useRef<Worker | null>(null);
+  const workerBusyRef = useRef(false);
+  const pendingWorkerRenderRef = useRef<{ type: "render"; id: number; timeIndex: number; width: number; height: number } | null>(
+    null,
+  );
+  const paintIdRef = useRef(0);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   if (!canvasRef.current) {
     const canvas = document.createElement("canvas");
-    canvas.width = 2560;
-    canvas.height = 1200;
+    canvas.width = 1200;
+    canvas.height = Math.round(canvas.width / OVERLAY_ASPECT);
     canvasRef.current = canvas;
   }
+
+  const render = () => {
+    const canvas = canvasRef.current!;
+    const id = ++paintIdRef.current;
+    const worker = workerRef.current;
+    if (worker) {
+      const job = { type: "render" as const, id, timeIndex: timeRef.current, width: canvas.width, height: canvas.height };
+      if (workerBusyRef.current) {
+        pendingWorkerRenderRef.current = job;
+      } else {
+        workerBusyRef.current = true;
+        worker.postMessage(job);
+      }
+      return;
+    }
+    const painted = paintField(canvas, fieldRef.current, timeRef.current);
+    markOverlayReady(painted);
+    if (containerRef.current) containerRef.current.dataset.overlay = painted ? "weather" : "none";
+    const map = mapRef.current;
+    if (map && readyRef.current) refreshRain(map);
+  };
+
+  useEffect(() => {
+    if (typeof Worker === "undefined" || typeof OffscreenCanvas === "undefined") return;
+    const worker = new Worker(new URL("../workers/weather.worker.ts", import.meta.url), { type: "module" });
+    worker.onmessage = (event: MessageEvent<{ type: "ready" } | { type: "render"; id: number; painted: boolean; bitmap: ImageBitmap }>) => {
+      if (event.data.type === "ready") {
+        workerRef.current = worker;
+        worker.postMessage({ type: "field", field: fieldRef.current });
+        return;
+      }
+      const { id, painted, bitmap } = event.data;
+      workerBusyRef.current = false;
+      if (id !== paintIdRef.current) {
+        bitmap.close();
+      } else {
+        const canvas = canvasRef.current!;
+        const ctx = canvas.getContext("2d");
+        ctx?.clearRect(0, 0, canvas.width, canvas.height);
+        ctx?.drawImage(bitmap, 0, 0);
+        bitmap.close();
+        markOverlayReady(painted);
+        if (containerRef.current) containerRef.current.dataset.overlay = painted ? "weather" : "none";
+        const map = mapRef.current;
+        if (map && readyRef.current) refreshRain(map);
+      }
+      const pending = pendingWorkerRenderRef.current;
+      if (pending) {
+        pendingWorkerRenderRef.current = null;
+        workerBusyRef.current = true;
+        worker.postMessage(pending);
+      }
+    };
+    worker.onerror = () => {
+      worker.terminate();
+      if (workerRef.current === worker) workerRef.current = null;
+      workerBusyRef.current = false;
+      pendingWorkerRenderRef.current = null;
+      render();
+    };
+    return () => {
+      worker.terminate();
+      if (workerRef.current === worker) workerRef.current = null;
+      workerBusyRef.current = false;
+      pendingWorkerRenderRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
     let cancelled = false;
     void (async () => {
-      const style = await loadPaperStyle();
+      const [{ default: maplibre }, style] = await Promise.all([import("maplibre-gl"), loadPaperStyle()]);
       if (cancelled) return;
-      const map = new maplibregl.Map({
+      const map = new maplibre.Map({
         container,
         style,
         center: MAP_CENTER,
@@ -167,8 +250,8 @@ export function RainMap({ field, timeIndex, onSelect }: Props) {
       });
       mapRef.current = map;
       map.setPadding({ ...MAP_PADDING });
-      map.addControl(new maplibregl.AttributionControl({ compact: true }), "bottom-right");
-      map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
+      map.addControl(new maplibre.AttributionControl({ compact: true }), "bottom-right");
+      map.addControl(new maplibre.NavigationControl({ showCompass: false }), "bottom-right");
       map.on("load", () => {
         if (cancelled) return;
         addRain(map, canvasRef.current!, firstSymbolLayerId(style));
@@ -221,12 +304,35 @@ export function RainMap({ field, timeIndex, onSelect }: Props) {
   }, []);
 
   useEffect(() => {
-    const painted = paintField(canvasRef.current!, field, timeIndex);
+    fieldRef.current = field;
+    workerRef.current?.postMessage({ type: "field", field });
+    render();
+  }, [field]);
+
+  useEffect(() => {
+    timeRef.current = timeIndex;
+    render();
+  }, [timeIndex]);
+
+  useEffect(() => {
     const container = containerRef.current;
-    if (container) container.dataset.overlay = painted ? "weather" : "none";
-    const map = mapRef.current;
-    if (map && readyRef.current) refreshRain(map);
-  }, [field, timeIndex]);
+    if (!container) return;
+    const resize = () => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      let width = Math.max(480, Math.round(container.clientWidth * dpr));
+      width = Math.min(width, Math.floor(Math.sqrt(MAX_OVERLAY_PIXELS * OVERLAY_ASPECT)));
+      const height = Math.max(226, Math.round(width / OVERLAY_ASPECT));
+      const canvas = canvasRef.current!;
+      if (canvas.width === width && canvas.height === height) return;
+      canvas.width = width;
+      canvas.height = height;
+      render();
+    };
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, []);
 
   return <div ref={containerRef} className="map-canvas" data-testid="map-canvas" data-overlay="none" />;
 }

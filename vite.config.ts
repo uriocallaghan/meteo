@@ -3,18 +3,9 @@ import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
 
 export default defineConfig({
-  server: {
-    proxy: {
-      "/proxy/meteocat": {
-        target: "https://static-m.meteo.cat",
-        changeOrigin: true,
-        rewrite: (path) => path.replace(/^\/proxy\/meteocat/, "/content/modelitzacio/geotiff"),
-      },
-      "/proxy/aemet": {
-        target: "https://www.aemet.es",
-        changeOrigin: true,
-        rewrite: (path) => path.replace(/^\/proxy\/aemet/, "/es/api-eltiempo"),
-      },
+  build: {
+    rollupOptions: {
+      output: { manualChunks: { maplibre: ["maplibre-gl"] } },
     },
   },
   plugins: [
@@ -40,7 +31,7 @@ export default defineConfig({
         ],
       },
       workbox: {
-        navigateFallbackDenylist: [/^\/assets\//, /^\/proxy\//, /worker/i, /\.js$/i, /\.wasm$/i],
+        navigateFallbackDenylist: [/^\/assets\//, /^\/api\//, /worker/i, /\.js$/i, /\.wasm$/i],
         runtimeCaching: [
           {
             urlPattern: /^https:\/\/fonts\.(googleapis|gstatic)\.com\/.*/i,
@@ -51,23 +42,13 @@ export default defineConfig({
             },
           },
           {
-            urlPattern: /^https:\/\/api\.open-meteo\.com\/.*/i,
+            urlPattern: /\/api\/(point|health)/,
             handler: "NetworkFirst",
             options: {
-              cacheName: "forecast-json",
-              networkTimeoutSeconds: 20,
+              cacheName: "field-api-v1",
+              networkTimeoutSeconds: 5,
               cacheableResponse: { statuses: [200] },
-              expiration: { maxEntries: 64, maxAgeSeconds: 60 * 60 },
-            },
-          },
-          {
-            urlPattern: /\/proxy\//,
-            handler: "NetworkFirst",
-            options: {
-              cacheName: "native-models",
-              networkTimeoutSeconds: 20,
-              cacheableResponse: { statuses: [200] },
-              expiration: { maxEntries: 128, maxAgeSeconds: 60 * 60 },
+              expiration: { maxEntries: 96, maxAgeSeconds: 6 * 60 * 60 },
             },
           },
         ],

@@ -36,12 +36,13 @@ export function madridHour(iso: string): number {
 
 const RECENT_WINDOW_MS = 30 * 60 * 1000;
 
-/** The map only shows this many hours ahead of now. */
-export const MAP_HORIZON_HOURS = 12;
+/** The map stays focused; point details can look further ahead. */
+export const MAP_HORIZON_HOURS = 24;
+export const POINT_HORIZON_HOURS = 48;
 
 export function inMapHorizon(timeMs: number, now = Date.now()): boolean {
   const hours = (timeMs - now) / 36e5;
-  return hours >= -0.75 && hours <= MAP_HORIZON_HOURS;
+  return hours >= -0.75 && hours <= MAP_HORIZON_HOURS + 0.75;
 }
 
 export function nearestTimeIndex(times: string[], now = Date.now()): number {

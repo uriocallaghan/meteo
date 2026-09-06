@@ -21,6 +21,10 @@ export function Legend({ lang }: { lang: Lang }) {
           <span key={mm}>{RAIN_LABELED.has(i) ? mm : ""}</span>
         ))}
       </div>
+      <div className="legend-risk">
+        <i aria-hidden="true" />
+        <span>{copy.risk}</span>
+      </div>
     </div>
   );
 }

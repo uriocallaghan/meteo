@@ -125,10 +125,16 @@ function rasterValue(raster: GeoRaster, col: number, row: number): number {
   return Number.isFinite(v) && v > 0 && v < 9000 ? v : 0;
 }
 
+export function rasterContains(raster: GeoRaster, lon: number, lat: number): boolean {
+  const x = (lon - raster.west) / raster.scaleX - 0.5;
+  const y = (raster.north - lat) / raster.scaleY - 0.5;
+  return !(x < -0.5 || y < -0.5 || x > raster.width - 0.5 || y > raster.height - 0.5);
+}
+
 function rasterXY(raster: GeoRaster, lon: number, lat: number): { x: number; y: number } | null {
   const x = (lon - raster.west) / raster.scaleX - 0.5;
   const y = (raster.north - lat) / raster.scaleY - 0.5;
-  if (x < -0.5 || y < -0.5 || x > raster.width - 0.5 || y > raster.height - 0.5) return null;
+  if (!rasterContains(raster, lon, lat)) return null;
   return { x, y };
 }
 

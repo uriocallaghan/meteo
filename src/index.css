@@ -228,6 +228,23 @@ button {
   text-align:center
 }
 
+.legend-risk {
+  color:var(--ink-soft);
+  align-items:center;
+  display:flex;
+  gap:6px;
+  margin-top:8px;
+  font-size:10px
+}
+
+.legend-risk i {
+  background:rgba(194,92,54,.62);
+  border-radius:50%;
+  display:block;
+  height:7px;
+  width:7px
+}
+
 .status,.dry-note {
   letter-spacing:-.045em;
   color:var(--ink-soft);
@@ -324,10 +341,39 @@ button {
   display:block
 }
 
+.model-name i {
+  width:6px;
+  height:6px;
+  background:var(--ink-faint);
+  border-radius:50%;
+  margin-right:5px;
+  display:inline-block
+}
+
+.model-switch button[data-status="ok"] .model-name i {
+  background:#39764e
+}
+
+.model-switch button[data-status="degraded"] .model-name i,
+.model-switch button[data-stale="true"] .model-name i {
+  background:#b05b2b
+}
+
+.model-switch button[data-status="missing"] .model-name i {
+  background:#9d3333
+}
+
 .model-meta {
   letter-spacing:-.035em;
   color:var(--ink-soft);
   font-size:10px;
+  display:block
+}
+
+.model-health {
+  letter-spacing:-.035em;
+  color:var(--ink-faint);
+  font-size:9.5px;
   display:block
 }
 
@@ -573,6 +619,11 @@ button {
 
 .credit span {
   opacity:.72
+}
+
+.credit .data-warning {
+  color:#873a24;
+  opacity:1
 }
 
 .sheet,.essay {

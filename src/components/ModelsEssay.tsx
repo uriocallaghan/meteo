@@ -3,18 +3,16 @@ import type { Lang, ModelId } from "../lib/types";
 
 const LIVE: {
   id: ModelId;
-  titleKey: "arome" | "icon" | "ifs" | "meteocatTitle" | "aemetTitle" | "arpegeTitle" | "ukmoTitle" | "gfsTitle";
-  bodyKey: "aromeBody" | "iconBody" | "ifsBody" | "meteocatBody" | "aemetBody" | "arpegeBody" | "ukmoBody" | "gfsBody";
+  titleKey: "consensus" | "arome" | "icon" | "ifs" | "meteocatTitle" | "aemetTitle";
+  bodyKey: "consensusBody" | "aromeBody" | "iconBody" | "ifsBody" | "meteocatBody" | "aemetBody";
   meta: string;
 }[] = [
-  { id: "arome", titleKey: "arome", bodyKey: "aromeBody", meta: "Météo-France · 1.3 km · 48 h" },
+  { id: "consensus", titleKey: "consensus", bodyKey: "consensusBody", meta: "5 models · p75 · 24 h / 48 h" },
+  { id: "arome", titleKey: "arome", bodyKey: "aromeBody", meta: "Météo-France · 1.5 km native · ~5 km map · 48 h" },
   { id: "meteocat", titleKey: "meteocatTitle", bodyKey: "meteocatBody", meta: "SMC · WRF-ARW · 3 km · 72 h" },
   { id: "aemet", titleKey: "aemetTitle", bodyKey: "aemetBody", meta: "AEMET · HARMONIE-AROME · 2.5 km · 48 h" },
-  { id: "arpege", titleKey: "arpegeTitle", bodyKey: "arpegeBody", meta: "Météo-France · 11 km · 4 d" },
   { id: "icon", titleKey: "icon", bodyKey: "iconBody", meta: "DWD · 7 km · 5 d" },
-  { id: "ukmo", titleKey: "ukmoTitle", bodyKey: "ukmoBody", meta: "UK Met Office · 10 km · 5 d" },
-  { id: "ifs", titleKey: "ifs", bodyKey: "ifsBody", meta: "ECMWF · 25 km · 7 d" },
-  { id: "gfs", titleKey: "gfsTitle", bodyKey: "gfsBody", meta: "NOAA · 25 km · 7 d" },
+  { id: "ifs", titleKey: "ifs", bodyKey: "ifsBody", meta: "ECMWF · IFS HRES · 9 km · 7 d" },
 ];
 
 export function ModelsEssay({

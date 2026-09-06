@@ -1,25 +1,26 @@
 import { isAbort } from "./abort";
-import { packWeather, clipFieldToHorizon } from "./field";
+import { packWeather, clipFieldToHours } from "./field";
 import { NATIVE_MAX_CELLS, gridForDegrees } from "./geo";
-import { parseGeotiff, sampleRasterNearest, type GeoRaster } from "./geotiff";
+import { parseGeotiff, rasterContains, sampleRasterNearest, type GeoRaster } from "./geotiff";
 import { mapPool } from "./pool";
-import { inMapHorizon, MAP_HORIZON_HOURS, splitNearNow } from "./time";
+import { MAP_HORIZON_HOURS, splitNearNow } from "./time";
 import type { WeatherField } from "./types";
 
-const BASE = "/proxy/meteocat";
+const METEOCAT_ORIGIN = "https://static-m.meteo.cat/content/modelitzacio/geotiff";
 const MODEL = "WRF03";
 const FIRST_HOUR = 1;
 const LAST_HOUR = 72;
 const DEG = 0.025;
 
-type Frame = { hour: number; prec: GeoRaster; cloud: GeoRaster | null };
+type Frame = { hour: number; prec: GeoRaster; cloud: GeoRaster };
 
 function hourName(hour: number): string {
   return hour < 10 ? `0${hour}` : String(hour);
 }
 
 function tiffUrl(cycle: "00" | "12", variable: "prec" | "cloud", hour: number): string {
-  return `${BASE}/${MODEL}/${cycle}h/${variable}/sfc/${hourName(hour)}.tiff`;
+  const base = typeof window === "undefined" ? METEOCAT_ORIGIN : "/proxy/meteocat";
+  return `${base}/${MODEL}/${cycle}h/${variable}/sfc/${hourName(hour)}.tiff`;
 }
 
 function runStart(cycle: "00" | "12", modified: Date): Date {
@@ -79,7 +80,7 @@ async function loadHours(cycle: "00" | "12", hours: number[], signal?: AbortSign
       loadTiff(cycle, "prec", hour, signal),
       loadTiff(cycle, "cloud", hour, signal),
     ]);
-    if (!prec) return null;
+    if (!prec || !cloud) return null;
     return { hour, prec, cloud };
   });
   return frames.filter((frame): frame is Frame => frame !== null);
@@ -90,32 +91,38 @@ function packFrames(run: Date, kept: Frame[]): WeatherField {
   const times = kept.map((item) => new Date(run.getTime() + item.hour * 3600_000).toISOString());
   const native = kept[0].prec;
   const grid = gridForDegrees(native.scaleX || DEG, native.scaleY || DEG, NATIVE_MAX_CELLS);
-  return packWeather(
+  const field = packWeather(
     times,
     grid,
     (t, lat, lon) => sampleRasterNearest(kept[t].prec, lon, lat),
     (t, lat, lon) => {
-      const raster = kept[t].cloud;
-      if (!raster) return 0;
-      return sampleRasterNearest(raster, lon, lat);
+      return sampleRasterNearest(kept[t].cloud, lon, lat);
     },
+    (t, lat, lon) => rasterContains(kept[t].prec, lon, lat),
   );
+  field.sourceRunAt = run.toISOString();
+  return field;
 }
 
 export async function fetchMeteocatField(
   signal?: AbortSignal,
   onPartial?: (field: WeatherField) => void,
+  forecastHours = MAP_HORIZON_HOURS,
 ): Promise<WeatherField> {
   const { cycle, run } = await latestCycle(signal);
   const hours = Array.from({ length: LAST_HOUR - FIRST_HOUR + 1 }, (_, i) => FIRST_HOUR + i);
-  const inWindow = hours.filter((hour) => inMapHorizon(run.getTime() + hour * 3600_000));
+  const now = Date.now();
+  const inWindow = hours.filter((hour) => {
+    const delta = (run.getTime() + hour * 3600_000 - now) / 36e5;
+    return delta >= -0.75 && delta <= forecastHours;
+  });
   const load =
     inWindow.length >= 4
       ? inWindow
-      : splitNearNow(hours, (hour) => run.getTime() + hour * 3600_000, MAP_HORIZON_HOURS).first;
+      : splitNearNow(hours, (hour) => run.getTime() + hour * 3600_000, forecastHours).first;
   const kept = await loadHours(cycle, load, signal);
   if (kept.length < 4) throw new Error("Meteocat WRF is unavailable");
-  const field = clipFieldToHorizon(packFrames(run, kept));
+  const field = clipFieldToHours(packFrames(run, kept), forecastHours);
   onPartial?.(field);
   return field;
 }

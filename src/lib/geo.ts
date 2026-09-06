@@ -40,10 +40,12 @@ export const FINE_GRID: Grid = { cols: 32, rows: 17 };
 
 /**
  * Open-Meteo allows 1000 locations per call, but nginx 414s around ~8 KB URLs.
- * 640 points at 2-decimal lat/lon stays safely under that ceiling.
+ * 300 points plus the required per-point elevation list stays under that ceiling.
  */
-export const OPEN_METEO_BATCH = 640;
-export const OPEN_METEO_MAX_CELLS = 8000;
+export const OPEN_METEO_BATCH = 300;
+/** Hard transfer-grid ceiling: arbitrary high-entropy fields still stay below the 750 kB gzip budget. */
+export const MAP_MAX_CELLS = 8000;
+export const OPEN_METEO_MAX_CELLS = MAP_MAX_CELLS;
 export const NATIVE_MAX_CELLS = 36_000;
 
 export const RIDGE: [number, number][] = [
