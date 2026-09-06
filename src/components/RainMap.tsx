@@ -22,10 +22,10 @@ const PLACES_SRC = "places";
 const PLACES_HIT = "places-hit";
 const PLACES_DOT = "places-dot";
 const PLACES_LABEL = "places-label";
-// The forecast grid itself is at most 8k cells; 0.3 MP is already several
-// display pixels per sample and keeps first paint below the cache budget on
-// modest phones and shared CI CPUs.
-const MAX_OVERLAY_PIXELS = 300_000;
+// The forecast grid itself is at most 8k cells. Paint a lightweight first
+// frame, then sharpen it in the background without delaying interaction.
+const INITIAL_OVERLAY_PIXELS = 150_000;
+const MAX_OVERLAY_PIXELS = 1_000_000;
 const OVERLAY_ASPECT = 6.6 / 3.1;
 
 function markOverlayReady(painted: boolean) {
@@ -158,6 +158,7 @@ export function RainMap({ field, timeIndex, onSelect }: Props) {
   );
   const paintIdRef = useRef(0);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const fullResolutionRef = useRef(false);
   if (!canvasRef.current) {
     const canvas = document.createElement("canvas");
     canvas.width = 1200;
@@ -323,7 +324,8 @@ export function RainMap({ field, timeIndex, onSelect }: Props) {
     const resize = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       let width = Math.max(480, Math.round(container.clientWidth * dpr));
-      width = Math.min(width, Math.floor(Math.sqrt(MAX_OVERLAY_PIXELS * OVERLAY_ASPECT)));
+      const pixelBudget = fullResolutionRef.current ? MAX_OVERLAY_PIXELS : INITIAL_OVERLAY_PIXELS;
+      width = Math.min(width, Math.floor(Math.sqrt(pixelBudget * OVERLAY_ASPECT)));
       const height = Math.max(226, Math.round(width / OVERLAY_ASPECT));
       const canvas = canvasRef.current!;
       if (canvas.width === width && canvas.height === height) return;
@@ -332,9 +334,16 @@ export function RainMap({ field, timeIndex, onSelect }: Props) {
       render();
     };
     resize();
+    const sharpen = window.setTimeout(() => {
+      fullResolutionRef.current = true;
+      resize();
+    }, 1_200);
     const observer = new ResizeObserver(resize);
     observer.observe(container);
-    return () => observer.disconnect();
+    return () => {
+      window.clearTimeout(sharpen);
+      observer.disconnect();
+    };
   }, []);
 
   return <div ref={containerRef} className="map-canvas" data-testid="map-canvas" data-overlay="none" />;
