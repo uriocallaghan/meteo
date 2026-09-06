@@ -183,6 +183,9 @@ export function clipFieldToHours(field: WeatherField, hours: number, now = Date.
     const want = new Set(first);
     keep = field.times.map((iso, i) => (want.has(iso) ? i : -1)).filter((i) => i >= 0);
   }
+  // The tolerance around "now" must not turn a 24-hour rail into 26 frames
+  // once the next-hour timestamp falls just inside the upper boundary.
+  keep = keep.slice(0, Math.max(1, Math.floor(hours) + 1));
   if (keep.length === 0 || keep.length === field.times.length) return field;
   const n = field.cols * field.rows;
   const rain = new Float32Array(keep.length * n);

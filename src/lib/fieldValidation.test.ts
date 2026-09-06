@@ -6,6 +6,7 @@ import {
   isFieldStale,
   validateField,
 } from "./fieldValidation";
+import { clipFieldToHours } from "./field";
 import type { WeatherField } from "./types";
 
 function validField(): WeatherField {
@@ -24,6 +25,12 @@ function validField(): WeatherField {
 }
 
 describe("field validation", () => {
+  it("keeps the 24-hour map rail at exactly 25 frames near an hour boundary", () => {
+    const source = validField();
+    const now = Date.UTC(2026, 8, 4, 0, 19);
+    expect(clipFieldToHours(source, 24, now).times).toHaveLength(25);
+  });
+
   it("rejects non-monotonic chronology", () => {
     const field = validField();
     field.times[2] = field.times[1];
