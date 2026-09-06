@@ -144,7 +144,12 @@ test("switches models and immediately restores the last valid browser field", as
   await page.waitForLoadState("networkidle");
   await expect(page.getByRole("tab", { name: /ICON-EU/ })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByTestId("map-canvas")).toHaveAttribute("data-overlay", "weather");
-  const cachedOverlayMs = await page.evaluate(() => performance.getEntriesByName("meteo-overlay-ready")[0]?.startTime);
+  const cachedOverlayMs = await page.evaluate(() => {
+    const started = performance.getEntriesByName("meteo-cache-restore-start").at(-1)?.startTime;
+    const painted = performance.getEntriesByName("meteo-overlay-ready")[0]?.startTime;
+    if (started === undefined || painted === undefined) throw new Error("cache performance marks missing");
+    return painted - started;
+  });
   expect(cachedOverlayMs).toBeLessThan(300);
   await expect(page.locator(".credit")).toContainText(/dades antigues|stale data|datos antiguos|données anciennes/);
 });

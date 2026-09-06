@@ -31,6 +31,7 @@ export async function loadField(
   signal?: AbortSignal,
   onCached?: (result: FieldResult) => void,
 ): Promise<FieldResult> {
+  performance.mark("meteo-cache-restore-start");
   const cached = await cachedField(id);
   if (cached) onCached?.(cached);
   try {
