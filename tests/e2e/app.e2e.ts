@@ -95,8 +95,21 @@ test("opens on consensus, renders 25 map hours and a 48-hour point forecast", as
     connectionType: "none",
   });
   await expect(page.locator(".rail-slider")).toHaveAttribute("max", "24");
+  await expect(page.getByTestId("weather-verdict")).toBeVisible();
+  await expect(page.locator(".region-chip")).toHaveCount(3);
+  const playBtn = page.getByTestId("hour-play");
+  await expect(playBtn).toBeVisible();
+  const initialHour = await page.locator(".rail-slider").inputValue();
+  await playBtn.click();
+  await expect(playBtn).toHaveAttribute("aria-pressed", "true");
+  await expect
+    .poll(() => page.locator(".rail-slider").inputValue(), { timeout: 2_000 })
+    .not.toBe(initialHour);
+  await playBtn.click();
+  await expect(playBtn).toHaveAttribute("aria-pressed", "false");
   await page.getByTestId("map-canvas").click({ position: { x: 500, y: 350 } });
   await expect(page.locator(".sheet")).toBeVisible();
+  await expect(page.locator(".sheet-verdict")).toBeVisible();
   await expect(page.locator(".hour-bar")).toHaveCount(48);
 });
 

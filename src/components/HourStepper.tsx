@@ -5,18 +5,32 @@ export function HourStepper({
   lang,
   index,
   count,
+  playing,
+  onTogglePlay,
   onChange,
   onNow,
 }: {
   lang: Lang;
   index: number;
   count: number;
+  playing: boolean;
+  onTogglePlay: () => void;
   onChange: (index: number) => void;
   onNow: () => void;
 }) {
   const copy = t(lang);
   return (
     <div className="hour-steps" role="group" aria-label={copy.hour} data-testid="hour-steps">
+      <button
+        type="button"
+        className={`step-btn step-play${playing ? " is-playing" : ""}`}
+        onClick={onTogglePlay}
+        aria-pressed={playing}
+        aria-label={playing ? copy.pause : copy.play}
+        data-testid="hour-play"
+      >
+        {playing ? "❚❚" : "▶"} {playing ? copy.pause : copy.play}
+      </button>
       <button
         type="button"
         className="step-btn"

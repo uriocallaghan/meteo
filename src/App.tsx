@@ -3,10 +3,10 @@ import { isAbort } from "./lib/abort";
 import { RAIN_THRESHOLD } from "./lib/colors";
 import { LANGS, readLang, t } from "./lib/copy";
 import { canPrefetch, loadField, loadHealth, loadPointForecast, prefetchField, type FieldResult } from "./lib/dataClient";
-import { forecastFromField, nextWetIndex, wetHourCount } from "./lib/field";
+import { forecastFromField, nextWetIndex, summarizePyrenees, wetHourCount } from "./lib/field";
 import { isModelId, MODELS } from "./lib/models";
 import { enableOffline } from "./lib/offline";
-import { hoursFromNow, nearestTimeIndex } from "./lib/time";
+import { formatHour, nearestTimeIndex } from "./lib/time";
 import { Clock } from "./components/Clock";
 import { HourRail } from "./components/HourRail";
 import { HourStepper } from "./components/HourStepper";
@@ -17,23 +17,11 @@ import { PlaceSheet } from "./components/PlaceSheet";
 import { RainMap } from "./components/RainMap";
 import type { FieldMeta, HealthPayload, Lang, ModelId, Place, PointForecast, WeatherField } from "./lib/types";
 
+const PLAY_INTERVAL_MS = 260;
+
 function readModel(): ModelId {
   const stored = localStorage.getItem("meteo-model");
   return stored && isModelId(stored) ? stored : "consensus";
-}
-
-function meanAgreement(field: WeatherField, timeIndex: number): number | null {
-  if (!field.agreement) return null;
-  const cells = field.cols * field.rows;
-  const offset = timeIndex * cells;
-  let sum = 0;
-  let count = 0;
-  for (let i = 0; i < cells; i += 1) {
-    if ((field.valid?.[offset + i] ?? 1) === 0) continue;
-    sum += field.agreement[offset + i];
-    count += 1;
-  }
-  return count ? Math.round((sum / count / 255) * 100) : null;
 }
 
 export function App() {
@@ -44,12 +32,15 @@ export function App() {
   const [health, setHealth] = useState<HealthPayload | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [timeIndex, setTimeIndex] = useState(0);
+  const [playing, setPlaying] = useState(false);
   const [place, setPlace] = useState<Place | null>(null);
   const [forecast, setForecast] = useState<PointForecast | null>(null);
   const [forecastLoading, setForecastLoading] = useState(false);
   const [essayOpen, setEssayOpen] = useState(false);
   const [retry, setRetry] = useState(0);
   const cache = useRef(new Map<ModelId, FieldResult>());
+  const fieldRef = useRef<WeatherField | null>(null);
+  fieldRef.current = field;
   const dockRef = useRef<HTMLDivElement>(null);
   const topRef = useRef<HTMLElement>(null);
   const copy = t(lang);
@@ -62,6 +53,7 @@ export function App() {
 
   useEffect(() => {
     localStorage.setItem("meteo-model", modelId);
+    setPlaying(false);
   }, [modelId]);
 
   useLayoutEffect(() => {
@@ -118,6 +110,14 @@ export function App() {
     if (!place) return;
     const ac = new AbortController();
     setForecastLoading(true);
+    // Show instant precipitation from the already-loaded map field while /api/point loads 48h + temp/snow.
+    if (fieldRef.current) {
+      try {
+        setForecast(forecastFromField(fieldRef.current, place.lat, place.lon));
+      } catch {
+        setForecast(null);
+      }
+    }
     loadPointForecast(modelId, place.lat, place.lon, ac.signal)
       .then((next) => {
         if (ac.signal.aborted) return;
@@ -126,9 +126,9 @@ export function App() {
       })
       .catch((error) => {
         if (isAbort(error, ac.signal)) return;
-        if (field) {
+        if (fieldRef.current) {
           try {
-            setForecast(forecastFromField(field, place.lat, place.lon));
+            setForecast(forecastFromField(fieldRef.current, place.lat, place.lon));
           } catch {
             setForecast(null);
           }
@@ -136,7 +136,7 @@ export function App() {
         setForecastLoading(false);
       });
     return () => ac.abort();
-  }, [place, modelId, field]);
+  }, [place, modelId]);
 
   // The mobile layout stacks the sheet on top of the dock, so both need its height.
   useEffect(() => {
@@ -153,14 +153,26 @@ export function App() {
     return () => observer.disconnect();
   }, []);
 
-  const clamped = field ? Math.min(Math.max(timeIndex, 0), Math.max(0, field.times.length - 1)) : 0;
-  const iso = field?.times[clamped] ?? new Date().toISOString();
-  const peak = field ? field.rainPeaks[clamped] : 0;
   const hourCount = field?.times.length ?? 0;
+
+  useEffect(() => {
+    if (!playing || hourCount <= 1) return;
+    const timer = window.setInterval(() => {
+      setTimeIndex((i) => (i + 1) % hourCount);
+    }, PLAY_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [playing, hourCount]);
+
+  const clamped = field ? Math.min(Math.max(timeIndex, 0), Math.max(0, hourCount - 1)) : 0;
+  const iso = field?.times[clamped] ?? new Date().toISOString();
   const wetHours = useMemo(() => (field ? wetHourCount(field) : 0), [field]);
   const nextRain = useMemo(
     () => (field && wetHours > 0 ? nextWetIndex(field, clamped) : -1),
     [field, clamped, wetHours],
+  );
+  const summary = useMemo(
+    () => (field && status === "ready" ? summarizePyrenees(field, clamped) : null),
+    [field, status, clamped],
   );
   const selectPlace = useCallback((next: Place) => {
     setPlace(next);
@@ -169,13 +181,19 @@ export function App() {
   }, []);
   const stepHour = useCallback(
     (next: number) => {
+      setPlaying(false);
       setTimeIndex(Math.min(Math.max(next, 0), Math.max(0, hourCount - 1)));
     },
     [hourCount],
   );
   const goNow = useCallback(() => {
+    setPlaying(false);
     if (field) setTimeIndex(nearestTimeIndex(field.times));
   }, [field]);
+  const togglePlay = useCallback(() => {
+    if (hourCount <= 1) return;
+    setPlaying((p) => !p);
+  }, [hourCount]);
   const prefetchOnIntent = useCallback(
     (id: ModelId) => {
       if (id === modelId || !canPrefetch()) return;
@@ -189,17 +207,23 @@ export function App() {
       if (event.key === "Escape") {
         setPlace(null);
         setEssayOpen(false);
+        setPlaying(false);
         return;
       }
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       // The range input already handles arrows natively when focused.
       const target = event.target as HTMLElement | null;
-      if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
-      if (event.key === "ArrowLeft") {
+      if (target && ["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(target.tagName)) return;
+      if (event.key === " ") {
         event.preventDefault();
+        setPlaying((p) => (hourCount > 1 ? !p : false));
+      } else if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        setPlaying(false);
         setTimeIndex((i) => Math.max(0, i - 1));
       } else if (event.key === "ArrowRight") {
         event.preventDefault();
+        setPlaying(false);
         setTimeIndex((i) => Math.min(Math.max(0, hourCount - 1), i + 1));
       }
     };
@@ -207,15 +231,13 @@ export function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [hourCount]);
 
-  const hasRisk = useMemo(() => {
-    if (!field?.risk) return null;
-    const cells = field.cols * field.rows;
-    const offset = clamped * cells;
-    for (let cell = 0; cell < cells; cell += 1) if (field.risk[offset + cell]) return true;
-    return false;
-  }, [field, clamped]);
-  const dry = status === "ready" && (hasRisk === null ? peak < RAIN_THRESHOLD : !hasRisk);
-  const agreement = field ? meanAgreement(field, clamped) : null;
+  const dry =
+    status === "ready" &&
+    summary !== null &&
+    summary.peakMm < RAIN_THRESHOLD &&
+    !summary.hasRisk;
+  const nextRainIso = nextRain >= 0 && field ? field.times[nextRain] : null;
+  const agreement = summary?.wetAgreementPct ?? null;
 
   return (
     <div className="app" data-field-model={meta?.modelId ?? ""}>
@@ -252,7 +274,18 @@ export function App() {
           </div>
         </div>
       </header>
-      {status === "ready" ? <Clock lang={lang} iso={iso} peak={peak} /> : null}
+      {status === "ready" ? (
+        <Clock
+          lang={lang}
+          iso={iso}
+          summary={summary}
+          dry={dry}
+          nextRainIso={nextRainIso}
+          onJumpNextRain={() => {
+            if (nextRain >= 0) stepHour(nextRain);
+          }}
+        />
+      ) : null}
       <Legend lang={lang} />
       {status === "loading" ? <p className="status">{copy.loading}…</p> : null}
       {status === "error" ? (
@@ -262,18 +295,6 @@ export function App() {
             {copy.retry}
           </button>
         </p>
-      ) : null}
-      {dry ? (
-        <div className="dry-note" data-testid="dry-note">
-          <p>{copy.noRain}</p>
-          {nextRain >= 0 && field ? (
-            <button type="button" className="link-btn" onClick={() => setTimeIndex(nextRain)}>
-              {copy.nextRain} +{hoursFromNow(field.times[nextRain])} h
-            </button>
-          ) : (
-            <span className="dry-hint">{copy.noRainHint}</span>
-          )}
-        </div>
       ) : null}
       <div className="bottom-stack" ref={dockRef}>
         <div className="model-panel">
@@ -288,7 +309,15 @@ export function App() {
         <footer className="dock">
           <div className="dock-row">
             {field ? (
-              <HourStepper lang={lang} index={clamped} count={hourCount} onChange={stepHour} onNow={goNow} />
+              <HourStepper
+                lang={lang}
+                index={clamped}
+                count={hourCount}
+                playing={playing}
+                onTogglePlay={togglePlay}
+                onChange={stepHour}
+                onNow={goNow}
+              />
             ) : null}
           </div>
           {field ? (
@@ -308,7 +337,7 @@ export function App() {
             {meta?.confidence === "fallback" ? (
               <span className="data-warning"> · {copy.fallback}: {meta.availableModels.map((id) => copy[id]).join(", ")}</span>
             ) : null}
-            {meta?.generatedAt ? <span> · {copy.updated} {new Intl.DateTimeFormat(lang, { hour: "2-digit", minute: "2-digit" }).format(new Date(meta.generatedAt))}</span> : null}
+            {meta?.generatedAt ? <span> · {copy.updated} {formatHour(meta.generatedAt, lang)}</span> : null}
             <span> · {copy.credit}</span>
           </p>
         </footer>

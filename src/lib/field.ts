@@ -1,7 +1,19 @@
-import { colorForCloud, colorForCloudStroke, colorForMm, CLOUD_THRESHOLD, RAIN_THRESHOLD } from "./colors";
+import {
+  CLOUD_LUT,
+  CLOUD_LUT_SIZE,
+  CLOUD_STROKE_RGBA,
+  CLOUD_THRESHOLD,
+  RAIN_LUT,
+  RAIN_LUT_MAX_MM,
+  RAIN_LUT_SIZE,
+  RAIN_LUT_STEP,
+  RAIN_THRESHOLD,
+  RISK_RGBA,
+} from "./colors";
 import { BOUNDS, FINE_GRID, cellLatLon } from "./geo";
+import { PLACES } from "./places";
 import { MAP_HORIZON_HOURS, splitNearNow } from "./time";
-import type { Grid, PointForecast, WeatherField } from "./types";
+import type { Grid, PointForecast, Region, WeatherField } from "./types";
 
 function positive(raw: unknown): number {
   return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? raw : 0;
@@ -435,7 +447,7 @@ export function resampleWeatherField(field: WeatherField, grid: Grid): WeatherFi
         if (valid[target]) {
           rain[target] = field.rain[source] ?? 0;
           cloud[target] = field.cloud[source] ?? 0;
-          if (rain[target] > rainPeaks[t]) rainPeaks[t] = rain[target];
+          if ((!risk || risk[target]) && rain[target] > rainPeaks[t]) rainPeaks[t] = rain[target];
           if (cloud[target] > cloudPeaks[t]) cloudPeaks[t] = cloud[target];
         }
         if (agreement) agreement[target] = field.agreement?.[source] ?? 0;
@@ -458,6 +470,127 @@ export function resampleWeatherField(field: WeatherField, grid: Grid): WeatherFi
   };
 }
 
+export type RainStatus = "clear" | "cloudy" | "risk" | "light" | "moderate" | "heavy";
+
+export type RegionSummary = {
+  region: Region;
+  status: RainStatus;
+  rainMm: number;
+  cloudPct: number;
+};
+
+export type PyreneesSummary = {
+  status: RainStatus;
+  peakMm: number;
+  meanCloudPct: number;
+  hasRisk: boolean;
+  /** Average model agreement (%) across wet/risk cells; null when dry or single-model. */
+  wetAgreementPct: number | null;
+  regions: RegionSummary[];
+};
+
+function classifyStatus(rainMm: number, hasRisk: boolean, cloudPct: number): RainStatus {
+  if (rainMm >= 6) return "heavy";
+  if (rainMm >= 1.5) return "moderate";
+  if (rainMm >= RAIN_THRESHOLD) return "light";
+  if (hasRisk) return "risk";
+  if (cloudPct >= 35) return "cloudy";
+  return "clear";
+}
+
+export function summarizePyrenees(field: WeatherField, timeIndex: number): PyreneesSummary {
+  const t = clamp(timeIndex, 0, Math.max(0, field.times.length - 1));
+  const cells = field.cols * field.rows;
+  const offset = t * cells;
+  let peakMm = 0;
+  let cloudSum = 0;
+  let validCount = 0;
+  let hasRisk = false;
+  let agreeSum = 0;
+  let agreeCount = 0;
+
+  for (let i = 0; i < cells; i += 1) {
+    const idx = offset + i;
+    if ((field.valid?.[idx] ?? 1) === 0) continue;
+    validCount += 1;
+    cloudSum += field.cloud[idx];
+    const isRisk = field.risk ? field.risk[idx] !== 0 : false;
+    const mm = field.rain[idx];
+    if (isRisk) hasRisk = true;
+    if ((!field.risk || isRisk) && mm > peakMm) peakMm = mm;
+    if (field.agreement && (isRisk || mm >= RAIN_THRESHOLD)) {
+      agreeSum += field.agreement[idx];
+      agreeCount += 1;
+    }
+  }
+
+  const meanCloudPct = validCount > 0 ? Math.round((cloudSum / validCount) * 100) : 0;
+  const wetAgreementPct = agreeCount > 0 ? Math.round((agreeSum / agreeCount / 255) * 100) : null;
+
+  const regionOrder: Region[] = ["catalan", "french", "aragonese"];
+  const regions: RegionSummary[] = regionOrder.map((region) => {
+    let regRain = 0;
+    let regCloudSum = 0;
+    let regCount = 0;
+    let regRisk = false;
+    for (const place of PLACES) {
+      if (place.region !== region) continue;
+      const col = clamp(
+        Math.round(((place.lon - BOUNDS.west) / (BOUNDS.east - BOUNDS.west)) * (field.cols - 1)),
+        0,
+        field.cols - 1,
+      );
+      const row = clamp(
+        Math.round(((place.lat - BOUNDS.south) / (BOUNDS.north - BOUNDS.south)) * (field.rows - 1)),
+        0,
+        field.rows - 1,
+      );
+      // Sample the place cell and its immediate 3x3 neighborhood so narrow mountain showers aren't missed.
+      let localRain = 0;
+      let localCloud = 0;
+      let localValid = 0;
+      for (let dy = -1; dy <= 1; dy += 1) {
+        const r = row + dy;
+        if (r < 0 || r >= field.rows) continue;
+        for (let dx = -1; dx <= 1; dx += 1) {
+          const c = col + dx;
+          if (c < 0 || c >= field.cols) continue;
+          const idx = offset + r * field.cols + c;
+          if ((field.valid?.[idx] ?? 1) === 0) continue;
+          localValid += 1;
+          localCloud += field.cloud[idx];
+          const isRisk = field.risk ? field.risk[idx] !== 0 : false;
+          if (isRisk) regRisk = true;
+          if ((!field.risk || isRisk) && field.rain[idx] > localRain) {
+            localRain = field.rain[idx];
+          }
+        }
+      }
+      if (localValid > 0) {
+        if (localRain > regRain) regRain = localRain;
+        regCloudSum += localCloud / localValid;
+        regCount += 1;
+      }
+    }
+    const cloudPct = regCount > 0 ? Math.round((regCloudSum / regCount) * 100) : 0;
+    return {
+      region,
+      status: classifyStatus(regRain, regRisk, cloudPct),
+      rainMm: regRain,
+      cloudPct,
+    };
+  });
+
+  return {
+    status: classifyStatus(peakMm, hasRisk, meanCloudPct),
+    peakMm,
+    meanCloudPct,
+    hasRisk,
+    wetAgreementPct,
+    regions,
+  };
+}
+
 const EDGE = 0.07;
 
 function edgeFade(t: number): number {
@@ -465,121 +598,279 @@ function edgeFade(t: number): number {
   return clamp((t < 0.5 ? t : 1 - t) / EDGE, 0, 1);
 }
 
-export function paintField(canvas: HTMLCanvasElement, field: WeatherField | null, timeIndex: number): boolean {
+export type PaintBuffers = {
+  width: number;
+  height: number;
+  image: ImageData;
+  cloudy: Uint8Array;
+  raining: Uint8Array;
+  x0: Int32Array;
+  x1: Int32Array;
+  tx: Float32Array;
+  nearCol: Int32Array;
+  fadeX: Float32Array;
+};
+
+function acquireBuffers(
+  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+  width: number,
+  height: number,
+  cols: number,
+  reuse?: PaintBuffers | null,
+): PaintBuffers {
+  if (reuse && reuse.width === width && reuse.height === height) {
+    reuse.image.data.fill(0);
+    reuse.cloudy.fill(0);
+    reuse.raining.fill(0);
+  }
+  const buffers: PaintBuffers =
+    reuse && reuse.width === width && reuse.height === height
+      ? reuse
+      : {
+          width,
+          height,
+          image: ctx.createImageData(width, height),
+          cloudy: new Uint8Array(width * height),
+          raining: new Uint8Array(width * height),
+          x0: new Int32Array(width),
+          x1: new Int32Array(width),
+          tx: new Float32Array(width),
+          nearCol: new Int32Array(width),
+          fadeX: new Float32Array(width),
+        };
+  const maxCol = cols - 1;
+  for (let x = 0; x < width; x += 1) {
+    const u = (x + 0.5) / width;
+    const gx = u * maxCol;
+    const col = Math.floor(gx);
+    buffers.x0[x] = col < 0 ? 0 : col > maxCol ? maxCol : col;
+    buffers.x1[x] = col + 1 > maxCol ? maxCol : col + 1 < 0 ? 0 : col + 1;
+    const fx = gx - col;
+    buffers.tx[x] = fx < 0 ? 0 : fx > 1 ? 1 : fx;
+    buffers.nearCol[x] = Math.round(gx);
+    buffers.fadeX[x] = edgeFade(u);
+  }
+  return buffers;
+}
+
+export function paintField(
+  canvas: HTMLCanvasElement,
+  field: WeatherField | null,
+  timeIndex: number,
+  reuseBuffers?: { current: PaintBuffers | null },
+): boolean {
   const ctx = canvas.getContext("2d");
   if (!ctx) return false;
   const width = canvas.width;
   const height = canvas.height;
-  ctx.clearRect(0, 0, width, height);
-  if (!field || field.times.length === 0) return false;
+  if (!field || field.times.length === 0) {
+    ctx.clearRect(0, 0, width, height);
+    return false;
+  }
   const t = clamp(timeIndex, 0, field.times.length - 1);
+  const cols = field.cols;
+  const rows = field.rows;
+  const cells = cols * rows;
+  const offset = t * cells;
   const hasRain = field.rainPeaks[t] >= RAIN_THRESHOLD;
   const hasCloud = field.cloudPeaks[t] >= CLOUD_THRESHOLD;
-  const offset = t * field.cols * field.rows;
-  const cells = field.cols * field.rows;
   let hasRisk = false;
-  if (field.risk) {
+  const fieldRisk = field.risk;
+  if (fieldRisk) {
     for (let cell = 0; cell < cells; cell += 1) {
-      if (field.risk[offset + cell]) {
+      if (fieldRisk[offset + cell]) {
         hasRisk = true;
         break;
       }
     }
   }
-  if (!hasRain && !hasCloud && !hasRisk) return false;
-  const rainMask = field.risk ?? field.valid;
-  const rainGrid = hasRain ? denoiseLayer(field.rain, offset, field.cols, field.rows, RAIN_THRESHOLD, rainMask) : null;
-  const cloudGrid = denoiseLayer(field.cloud, offset, field.cols, field.rows, CLOUD_THRESHOLD, field.valid);
-  if (rainGrid) ensureCloudsOverRain(rainGrid, cloudGrid, field.cols, field.rows);
-  const rainAt = (col: number, row: number) => rainGrid![row * field.cols + col];
-  const cloudAt = (col: number, row: number) => cloudGrid[row * field.cols + col];
-  const image = ctx.createImageData(width, height);
-  const cloudy = new Uint8Array(width * height);
-  const raining = hasRain ? new Uint8Array(width * height) : null;
+  if (!hasRain && !hasCloud && !hasRisk) {
+    ctx.clearRect(0, 0, width, height);
+    return false;
+  }
+
+  const fieldValid = field.valid;
+  const rainMask = fieldRisk ?? fieldValid;
+  const rainGrid = hasRain ? denoiseLayer(field.rain, offset, cols, rows, RAIN_THRESHOLD, rainMask) : null;
+  const cloudGrid = denoiseLayer(field.cloud, offset, cols, rows, CLOUD_THRESHOLD, fieldValid);
+  if (rainGrid) ensureCloudsOverRain(rainGrid, cloudGrid, cols, rows);
+
+  const buffers = acquireBuffers(ctx, width, height, cols, reuseBuffers?.current);
+  if (reuseBuffers) reuseBuffers.current = buffers;
+
+  const { image, cloudy, raining, x0: x0Arr, x1: x1Arr, tx: txArr, nearCol: nearColArr, fadeX } = buffers;
+  const data = image.data;
+  const maxRow = rows - 1;
+  const cloudLutScale = CLOUD_LUT_SIZE - 1;
+  const rainLutInvStep = 1 / RAIN_LUT_STEP;
+  const rainLutLast = RAIN_LUT_SIZE - 1;
+  const [rr, rg, rb, ra] = RISK_RGBA;
   let anyPainted = false;
+
   for (let y = 0; y < height; y += 1) {
     const v = (y + 0.5) / height;
-    const gy = (1 - v) * (field.rows - 1);
+    const gy = (1 - v) * maxRow;
+    const row = Math.floor(gy);
+    const y0 = row < 0 ? 0 : row > maxRow ? maxRow : row;
+    const y1 = row + 1 > maxRow ? maxRow : row + 1 < 0 ? 0 : row + 1;
+    const fy = gy - row;
+    const ty = fy < 0 ? 0 : fy > 1 ? 1 : fy;
+    const invTy = 1 - ty;
+    const r0 = y0 * cols;
+    const r1 = y1 * cols;
+    const nearRowOff = offset + Math.round(gy) * cols;
     const fadeY = edgeFade(v);
+    const rowPixel = y * width;
+
     for (let x = 0; x < width; x += 1) {
-      const u = (x + 0.5) / width;
-      const gx = u * (field.cols - 1);
-      const fade = fadeY * edgeFade(u);
-      const sourceCol = Math.round(gx);
-      const sourceRow = Math.round(gy);
-      if (field.valid) {
-        if (!field.valid[offset + sourceRow * field.cols + sourceCol]) continue;
+      const validIdx = nearRowOff + nearColArr[x];
+      if (fieldValid && !fieldValid[validIdx]) continue;
+
+      const x0 = x0Arr[x];
+      const x1 = x1Arr[x];
+      const tx = txArr[x];
+      const invTx = 1 - tx;
+
+      // Inline bilinear + smoothstep for rain
+      let mm = 0;
+      if (rainGrid) {
+        const a = rainGrid[r0 + x0];
+        const b = rainGrid[r0 + x1];
+        const c = rainGrid[r1 + x0];
+        const d = rainGrid[r1 + x1];
+        const oa = a >= RAIN_THRESHOLD ? 1 : 0;
+        const ob = b >= RAIN_THRESHOLD ? 1 : 0;
+        const oc = c >= RAIN_THRESHOLD ? 1 : 0;
+        const od = d >= RAIN_THRESHOLD ? 1 : 0;
+        const cover = oa + ob + oc + od;
+        if (cover > 0) {
+          const occ = (oa * invTx + ob * tx) * invTy + (oc * invTx + od * tx) * ty;
+          if (occ >= 0.06) {
+            const val = (a * invTx + b * tx) * invTy + (c * invTx + d * tx) * ty;
+            if (cover === 4) {
+              mm = val > 0 ? val : 0;
+            } else {
+              const s = occ * occ * (3 - 2 * occ);
+              mm = (val / occ) * s;
+              if (mm < 0) mm = 0;
+            }
+          }
+        }
       }
-      const riskOnly = Boolean(field.risk?.[offset + sourceRow * field.cols + sourceCol]);
-      const mm = hasRain ? samplePrecip(rainAt, field.cols, field.rows, gx, gy) : 0;
-      let cover = sampleScalar(cloudAt, field.cols, field.rows, gx, gy, CLOUD_THRESHOLD);
-      if (mm >= RAIN_THRESHOLD) cover = Math.max(cover, 0.82);
+
+      // Inline bilinear + smoothstep for cloud
+      let coverVal = 0;
+      {
+        const a = cloudGrid[r0 + x0];
+        const b = cloudGrid[r0 + x1];
+        const c = cloudGrid[r1 + x0];
+        const d = cloudGrid[r1 + x1];
+        const oa = a >= CLOUD_THRESHOLD ? 1 : 0;
+        const ob = b >= CLOUD_THRESHOLD ? 1 : 0;
+        const oc = c >= CLOUD_THRESHOLD ? 1 : 0;
+        const od = d >= CLOUD_THRESHOLD ? 1 : 0;
+        const cover = oa + ob + oc + od;
+        if (cover > 0) {
+          const occ = (oa * invTx + ob * tx) * invTy + (oc * invTx + od * tx) * ty;
+          if (occ >= 0.06) {
+            const val = (a * invTx + b * tx) * invTy + (c * invTx + d * tx) * ty;
+            if (cover === 4) {
+              coverVal = val > 0 ? val : 0;
+            } else {
+              const s = occ * occ * (3 - 2 * occ);
+              coverVal = (val / occ) * s;
+              if (coverVal < 0) coverVal = 0;
+            }
+          }
+        }
+      }
+
+      if (mm >= RAIN_THRESHOLD && coverVal < 0.82) coverVal = 0.82;
+
+      const p = rowPixel + x;
       let r = 0;
       let g = 0;
       let b = 0;
       let a = 0;
-      if (cover >= CLOUD_THRESHOLD) {
-        cloudy[y * width + x] = 1;
-        const cloud = colorForCloud(cover);
-        r = cloud[0];
-        g = cloud[1];
-        b = cloud[2];
-        a = cloud[3];
+
+      if (coverVal >= CLOUD_THRESHOLD) {
+        cloudy[p] = 1;
+        const ci = Math.min(cloudLutScale, Math.round(coverVal * cloudLutScale)) * 4;
+        r = CLOUD_LUT[ci];
+        g = CLOUD_LUT[ci + 1];
+        b = CLOUD_LUT[ci + 2];
+        a = CLOUD_LUT[ci + 3];
       }
+
       if (mm >= RAIN_THRESHOLD) {
-        const rain = colorForMm(mm);
-        if (rain[3] > 0) {
-          if (raining) raining[y * width + x] = 1;
-          r = rain[0];
-          g = rain[1];
-          b = rain[2];
-          a = rain[3];
+        const ri =
+          mm >= RAIN_LUT_MAX_MM ? rainLutLast * 4 : Math.min(rainLutLast, Math.round(mm * rainLutInvStep)) * 4;
+        const rainA = RAIN_LUT[ri + 3];
+        if (rainA > 0) {
+          raining[p] = 1;
+          r = RAIN_LUT[ri];
+          g = RAIN_LUT[ri + 1];
+          b = RAIN_LUT[ri + 2];
+          a = rainA;
+        }
+      } else if (hasRisk && fieldRisk) {
+        // Smooth risk contour using bilinear occupancy on the risk mask
+        const ra0 = fieldRisk[offset + r0 + x0] ? 1 : 0;
+        const rb0 = fieldRisk[offset + r0 + x1] ? 1 : 0;
+        const rc0 = fieldRisk[offset + r1 + x0] ? 1 : 0;
+        const rd0 = fieldRisk[offset + r1 + x1] ? 1 : 0;
+        if (ra0 + rb0 + rc0 + rd0 > 0) {
+          const occ = (ra0 * invTx + rb0 * tx) * invTy + (rc0 * invTx + rd0 * tx) * ty;
+          if (occ >= 0.35) {
+            raining[p] = 1;
+            r = rr;
+            g = rg;
+            b = rb;
+            a = Math.round(ra * Math.min(1, (occ - 0.25) / 0.5));
+          }
         }
       }
-      if (riskOnly && mm < RAIN_THRESHOLD) {
-        if (raining) raining[y * width + x] = 1;
-        r = 194;
-        g = 92;
-        b = 54;
-        a = 96;
-      }
+
       if (a === 0) continue;
       anyPainted = true;
-      const i = (y * width + x) * 4;
-      image.data[i] = r;
-      image.data[i + 1] = g;
-      image.data[i + 2] = b;
-      image.data[i + 3] = Math.round(a * fade);
+      const i = p * 4;
+      const fade = fadeY * fadeX[x];
+      data[i] = r;
+      data[i + 1] = g;
+      data[i + 2] = b;
+      data[i + 3] = fade < 1 ? Math.round(a * fade) : a;
     }
   }
-  if (cloudy) {
-    const [sr, sg, sb, sa] = colorForCloudStroke();
-    for (let y = 0; y < height; y += 1) {
-      const v = (y + 0.5) / height;
-      const fadeY = edgeFade(v);
-      for (let x = 0; x < width; x += 1) {
-        const p = y * width + x;
-        if (!cloudy[p]) continue;
-        const edge =
-          x === 0 ||
-          y === 0 ||
-          x === width - 1 ||
-          y === height - 1 ||
-          !cloudy[p - 1] ||
-          !cloudy[p + 1] ||
-          !cloudy[p - width] ||
-          !cloudy[p + width];
-        if (!edge || raining?.[p]) continue;
-        const u = (x + 0.5) / width;
-        const fade = fadeY * edgeFade(u);
+
+  // Crisp cloud deck contour stroke
+  const [sr, sg, sb, sa] = CLOUD_STROKE_RGBA;
+  for (let y = 0; y < height; y += 1) {
+    const fadeY = edgeFade((y + 0.5) / height);
+    const rowPixel = y * width;
+    const isBorderY = y === 0 || y === height - 1;
+    for (let x = 0; x < width; x += 1) {
+      const p = rowPixel + x;
+      if (!cloudy[p] || raining[p]) continue;
+      if (
+        isBorderY ||
+        x === 0 ||
+        x === width - 1 ||
+        !cloudy[p - 1] ||
+        !cloudy[p + 1] ||
+        !cloudy[p - width] ||
+        !cloudy[p + width]
+      ) {
+        const fade = fadeY * fadeX[x];
         const i = p * 4;
-        image.data[i] = sr;
-        image.data[i + 1] = sg;
-        image.data[i + 2] = sb;
-        image.data[i + 3] = Math.max(image.data[i + 3], Math.round(sa * fade));
+        data[i] = sr;
+        data[i + 1] = sg;
+        data[i + 2] = sb;
+        const strokeA = fade < 1 ? Math.round(sa * fade) : sa;
+        if (strokeA > data[i + 3]) data[i + 3] = strokeA;
       }
     }
   }
+
   ctx.putImageData(image, 0, 0);
   return anyPainted;
 }

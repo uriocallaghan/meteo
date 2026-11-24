@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import type maplibregl from "maplibre-gl";
-import { paintField } from "../lib/field";
+import { paintField, type PaintBuffers } from "../lib/field";
 import {
   DEFAULT_ZOOM,
   FIELD_CORNERS,
@@ -22,13 +22,21 @@ const PLACES_SRC = "places";
 const PLACES_HIT = "places-hit";
 const PLACES_DOT = "places-dot";
 const PLACES_LABEL = "places-label";
-// The forecast grid itself is at most 8k cells. Paint a lightweight first
-// frame, then sharpen it in the background without delaying interaction.
+// The forecast grid is at most ~109x70 cells. A ~360k-pixel overlay (~875x410)
+// gives >8x supersampling per cell with smooth contours while keeping frame
+// renders ~3-5 ms and allowing all 25 frames to be pre-cached in GPU memory.
 const INITIAL_OVERLAY_PIXELS = 150_000;
-const MAX_OVERLAY_PIXELS = 1_000_000;
+const MAX_OVERLAY_PIXELS = 360_000;
 const OVERLAY_ASPECT = 6.6 / 3.1;
 /** First paint stays small so cached weather can appear before the full raster is ready. */
-const PREVIEW_OVERLAY_WIDTH = 360;
+const PREVIEW_OVERLAY_WIDTH = 320;
+
+type CachedFrame = { bitmap: ImageBitmap; painted: boolean };
+
+type WorkerReply =
+  | { type: "ready" }
+  | { type: "render"; id: number; fieldId: number; timeIndex: number; painted: boolean; bitmap: ImageBitmap }
+  | { type: "prewarmed"; fieldId: number; timeIndex: number; painted: boolean; bitmap: ImageBitmap };
 
 function markOverlayReady(painted: boolean) {
   if (painted && performance.getEntriesByName("meteo-overlay-ready").length === 0) {
@@ -152,21 +160,32 @@ export function RainMap({ field, timeIndex, onSelect }: Props) {
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
   const fieldRef = useRef(field);
+  const fieldIdRef = useRef(0);
+  const lastFieldObjRef = useRef<WeatherField | null>(null);
   const timeRef = useRef(timeIndex);
   const workerRef = useRef<Worker | null>(null);
   const workerBusyRef = useRef(false);
-  const pendingWorkerRenderRef = useRef<{ type: "render"; id: number; timeIndex: number; width: number; height: number } | null>(
-    null,
-  );
+  const pendingWorkerRenderRef = useRef<{
+    type: "render";
+    id: number;
+    fieldId: number;
+    timeIndex: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const frameCacheRef = useRef(new Map<number, CachedFrame>());
   const paintIdRef = useRef(0);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const previewBuffersRef = useRef<PaintBuffers | null>(null);
+  const fullBuffersRef = useRef<PaintBuffers | null>(null);
   const bootMapRef = useRef<() => void>(() => {});
   const fullPassRef = useRef(0);
   const fullResolutionRef = useRef(false);
+
   if (!canvasRef.current) {
     const canvas = document.createElement("canvas");
-    canvas.width = 1200;
+    canvas.width = 564;
     canvas.height = Math.round(canvas.width / OVERLAY_ASPECT);
     canvasRef.current = canvas;
   }
@@ -177,6 +196,11 @@ export function RainMap({ field, timeIndex, onSelect }: Props) {
     previewCanvasRef.current = preview;
   }
 
+  const clearFrameCache = () => {
+    for (const entry of frameCacheRef.current.values()) entry.bitmap.close();
+    frameCacheRef.current.clear();
+  };
+
   const applyOverlay = (painted: boolean) => {
     markOverlayReady(painted);
     if (containerRef.current) containerRef.current.dataset.overlay = painted ? "weather" : "none";
@@ -184,10 +208,43 @@ export function RainMap({ field, timeIndex, onSelect }: Props) {
     if (map && readyRef.current) refreshRain(map);
   };
 
+  const blitCachedFrame = (entry: CachedFrame) => {
+    const canvas = canvasRef.current!;
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      if (entry.painted) ctx.drawImage(entry.bitmap, 0, 0, canvas.width, canvas.height);
+    }
+    applyOverlay(entry.painted);
+  };
+
+  const schedulePrewarm = () => {
+    const worker = workerRef.current;
+    const currentField = fieldRef.current;
+    if (!worker || workerBusyRef.current || !currentField || currentField.times.length === 0) return;
+    const count = currentField.times.length;
+    const start = timeRef.current;
+    const canvas = canvasRef.current!;
+    for (let step = 1; step < count; step += 1) {
+      const idx = (start + step) % count;
+      if (!frameCacheRef.current.has(idx)) {
+        workerBusyRef.current = true;
+        worker.postMessage({
+          type: "prewarm",
+          fieldId: fieldIdRef.current,
+          timeIndex: idx,
+          width: canvas.width,
+          height: canvas.height,
+        });
+        return;
+      }
+    }
+  };
+
   const renderPreview = () => {
     const dest = canvasRef.current!;
     const preview = previewCanvasRef.current!;
-    const painted = paintField(preview, fieldRef.current, timeRef.current);
+    const painted = paintField(preview, fieldRef.current, timeRef.current, previewBuffersRef);
     const ctx = dest.getContext("2d");
     if (ctx) {
       ctx.imageSmoothingEnabled = true;
@@ -200,10 +257,27 @@ export function RainMap({ field, timeIndex, onSelect }: Props) {
 
   const render = () => {
     const canvas = canvasRef.current!;
+    const currentField = fieldRef.current;
+    const idx = timeRef.current;
+    if (currentField) {
+      const cached = frameCacheRef.current.get(idx);
+      if (cached) {
+        blitCachedFrame(cached);
+        schedulePrewarm();
+        return;
+      }
+    }
     const id = ++paintIdRef.current;
     const worker = workerRef.current;
     if (worker) {
-      const job = { type: "render" as const, id, timeIndex: timeRef.current, width: canvas.width, height: canvas.height };
+      const job = {
+        type: "render" as const,
+        id,
+        fieldId: fieldIdRef.current,
+        timeIndex: idx,
+        width: canvas.width,
+        height: canvas.height,
+      };
       if (workerBusyRef.current) {
         pendingWorkerRenderRef.current = job;
       } else {
@@ -219,7 +293,7 @@ export function RainMap({ field, timeIndex, onSelect }: Props) {
         render();
         return;
       }
-      const painted = paintField(canvas, fieldRef.current, timeRef.current);
+      const painted = paintField(canvas, fieldRef.current, timeRef.current, fullBuffersRef);
       applyOverlay(painted);
     });
   };
@@ -227,33 +301,54 @@ export function RainMap({ field, timeIndex, onSelect }: Props) {
   useEffect(() => {
     if (typeof Worker === "undefined" || typeof OffscreenCanvas === "undefined") return;
     const worker = new Worker(new URL("../workers/weather.worker.ts", import.meta.url), { type: "module" });
-    worker.onmessage = (event: MessageEvent<{ type: "ready" } | { type: "render"; id: number; painted: boolean; bitmap: ImageBitmap }>) => {
-      if (event.data.type === "ready") {
+    worker.onmessage = (event: MessageEvent<WorkerReply>) => {
+      const data = event.data;
+      if (data.type === "ready") {
         workerRef.current = worker;
-        worker.postMessage({ type: "field", field: fieldRef.current });
+        if (fieldRef.current) {
+          worker.postMessage({ type: "field", fieldId: fieldIdRef.current, field: fieldRef.current });
+          render();
+        }
         return;
       }
-      const { id, painted, bitmap } = event.data;
       workerBusyRef.current = false;
-      if (id !== paintIdRef.current) {
+      const { fieldId: replyFieldId, timeIndex: replyTime, painted, bitmap } = data;
+      const canvas = canvasRef.current!;
+      const matchesCurrent =
+        replyFieldId === fieldIdRef.current &&
+        bitmap.width === canvas.width &&
+        bitmap.height === canvas.height;
+
+      if (!matchesCurrent) {
         bitmap.close();
       } else {
-        const canvas = canvasRef.current!;
-        const ctx = canvas.getContext("2d");
-        ctx?.clearRect(0, 0, canvas.width, canvas.height);
-        ctx?.drawImage(bitmap, 0, 0);
-        bitmap.close();
-        markOverlayReady(painted);
-        if (containerRef.current) containerRef.current.dataset.overlay = painted ? "weather" : "none";
-        const map = mapRef.current;
-        if (map && readyRef.current) refreshRain(map);
+        const previous = frameCacheRef.current.get(replyTime);
+        if (previous) previous.bitmap.close();
+        const entry: CachedFrame = { bitmap, painted };
+        frameCacheRef.current.set(replyTime, entry);
+        if (data.type === "render" && data.id === paintIdRef.current) {
+          blitCachedFrame(entry);
+        } else if (data.type === "prewarmed" && replyTime === timeRef.current) {
+          blitCachedFrame(entry);
+        }
       }
+
       const pending = pendingWorkerRenderRef.current;
       if (pending) {
         pendingWorkerRenderRef.current = null;
-        workerBusyRef.current = true;
-        worker.postMessage(pending);
+        if (pending.fieldId === fieldIdRef.current) {
+          const cached = frameCacheRef.current.get(pending.timeIndex);
+          if (cached) {
+            if (pending.id === paintIdRef.current) blitCachedFrame(cached);
+            schedulePrewarm();
+          } else {
+            workerBusyRef.current = true;
+            worker.postMessage(pending);
+          }
+          return;
+        }
       }
+      schedulePrewarm();
     };
     worker.onerror = () => {
       worker.terminate();
@@ -267,6 +362,7 @@ export function RainMap({ field, timeIndex, onSelect }: Props) {
       if (workerRef.current === worker) workerRef.current = null;
       workerBusyRef.current = false;
       pendingWorkerRenderRef.current = null;
+      clearFrameCache();
     };
   }, []);
 
@@ -342,7 +438,7 @@ export function RainMap({ field, timeIndex, onSelect }: Props) {
       })();
     };
     bootMapRef.current = boot;
-    const fallback = window.setTimeout(boot, 1_200);
+    const fallback = window.setTimeout(boot, 180);
     return () => {
       cancelled = true;
       window.clearTimeout(fallback);
@@ -354,23 +450,38 @@ export function RainMap({ field, timeIndex, onSelect }: Props) {
     };
   }, []);
 
+  // Single effect for field + timeIndex avoids double-painting when both update on model switch.
   useLayoutEffect(() => {
-    fieldRef.current = field;
-    workerRef.current?.postMessage({ type: "field", field });
-    if (!field) {
+    const fieldChanged = field !== lastFieldObjRef.current;
+    timeRef.current = timeIndex;
+    if (fieldChanged) {
+      lastFieldObjRef.current = field;
+      fieldRef.current = field;
+      fieldIdRef.current += 1;
+      clearFrameCache();
+      pendingWorkerRenderRef.current = null;
+      workerRef.current?.postMessage({ type: "field", fieldId: fieldIdRef.current, field });
+      if (!field) {
+        const canvas = canvasRef.current!;
+        canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
+        applyOverlay(false);
+        return;
+      }
+      renderPreview();
+      bootMapRef.current();
       render();
       return;
     }
-    renderPreview();
-    bootMapRef.current();
-    render();
-  }, [field]);
-
-  useLayoutEffect(() => {
-    timeRef.current = timeIndex;
-    if (fieldRef.current) renderPreview();
-    render();
-  }, [timeIndex]);
+    if (!fieldRef.current) return;
+    const cached = frameCacheRef.current.get(timeIndex);
+    if (cached) {
+      blitCachedFrame(cached);
+      schedulePrewarm();
+    } else {
+      renderPreview();
+      render();
+    }
+  }, [field, timeIndex]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -385,13 +496,14 @@ export function RainMap({ field, timeIndex, onSelect }: Props) {
       if (canvas.width === width && canvas.height === height) return;
       canvas.width = width;
       canvas.height = height;
+      clearFrameCache();
       render();
     };
     resize();
     const sharpen = window.setTimeout(() => {
       fullResolutionRef.current = true;
       resize();
-    }, 1_200);
+    }, 800);
     const observer = new ResizeObserver(resize);
     observer.observe(container);
     return () => {

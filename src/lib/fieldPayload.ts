@@ -87,7 +87,7 @@ export function decodeFieldPayload(payload: FieldPayloadV1): { field: WeatherFie
     rain[i] = valid[i] ? raw / 10 : 0;
     cloud[i] = cloudBytes[i] / 100;
     const t = Math.floor(i / cells);
-    if (rain[i] > rainPeaks[t]) rainPeaks[t] = rain[i];
+    if ((!risk || risk[i]) && rain[i] > rainPeaks[t]) rainPeaks[t] = rain[i];
     if (cloud[i] > cloudPeaks[t]) cloudPeaks[t] = cloud[i];
   }
   const agreement = payload.agreementPct ? base64ToBytes(payload.agreementPct) : undefined;

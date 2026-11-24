@@ -14,9 +14,9 @@ import { MAP_HORIZON_HOURS, POINT_HORIZON_HOURS } from "./time";
 import type { Grid, Model, PointForecast, WeatherField } from "./types";
 
 const FORECAST_URL = "https://api.open-meteo.com/v1/forecast";
-// Open-Meteo throttles concurrent multipoint batches; serialized ~400 ms requests
-// still leave ample room inside the Scheduled Function network budget.
-const BATCH_CONCURRENCY = 1;
+// Two concurrent multipoint batches keep AROME/ICON/IFS ingests well inside
+// Netlify's 30 s Scheduled Function budget while staying polite to Open-Meteo.
+const BATCH_CONCURRENCY = 2;
 const BATCH_ATTEMPTS = 4;
 
 type OpenMeteoHourly = {
@@ -255,14 +255,13 @@ export async function fetchWeatherField(
   if (!onPartial || fine.cols * fine.rows <= OPEN_METEO_BATCH) {
     return fetchOpenMeteoField(model, fine, forecastHours, signal);
   }
-  const coarse = await fetchOpenMeteoField(model, COARSE_GRID, forecastHours, signal);
-  if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
-  onPartial?.(coarse);
   try {
     return await fetchOpenMeteoField(model, fine, forecastHours, signal);
   } catch (error) {
     if (isAbort(error, signal)) throw error;
+    const coarse = await fetchOpenMeteoField(model, COARSE_GRID, forecastHours, signal);
     coarse.degradedReason = "fine grid temporarily unavailable";
+    onPartial?.(coarse);
     return coarse;
   }
 }

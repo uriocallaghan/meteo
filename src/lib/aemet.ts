@@ -157,7 +157,9 @@ function packAemet(
   cloudBox: BoundsBox | null,
   cloudStops: LegendStop[],
 ): WeatherField {
-  const image = rainAt.get(times[0]);
+  const rainFrames = times.map((iso) => rainAt.get(iso) ?? null);
+  const cloudFrames = times.map((iso) => cloudAt.get(iso) ?? null);
+  const image = rainFrames[0];
   if (!image) throw new Error("AEMET images unavailable");
   const lonStep = (rainBox.east - rainBox.west) / Math.max(1, image.width - 1);
   const latStep = (rainBox.north - rainBox.south) / Math.max(1, image.height - 1);
@@ -166,17 +168,17 @@ function packAemet(
     times,
     grid,
     (t, lat, lon) => {
-      const frame = rainAt.get(times[t]);
+      const frame = rainFrames[t];
       return frame ? samplePng(frame, lon, lat, rainBox, rainStops) : 0;
     },
     (t, lat, lon) => {
       if (!cloudBox) return 0;
-      const frame = cloudAt.get(times[t]);
+      const frame = cloudFrames[t];
       if (!frame) return 0;
       return samplePng(frame, lon, lat, cloudBox, cloudStops);
     },
     (t, lat, lon) => {
-      const frame = rainAt.get(times[t]);
+      const frame = rainFrames[t];
       return Boolean(
         frame &&
           lon >= rainBox.west &&
@@ -200,20 +202,23 @@ export async function fetchAemetField(
   const now = Date.now();
   const inWindow = rainMeta.timeline.filter(([iso]) => {
     const delta = (Date.parse(iso) - now) / 36e5;
-    return delta >= -0.75 && delta <= forecastHours;
+    return delta >= -0.75 && delta <= forecastHours + 0.75;
   });
   const pick =
     inWindow.length >= 4
       ? inWindow
       : splitNearNow(rainMeta.timeline, (entry) => Date.parse(entry[0]), forecastHours).first;
-  const cloudPick = cloudMeta.timeline.filter(([iso]) => pick.some((entry) => Date.parse(entry[0]) === Date.parse(iso)));
+  const pickTimes = new Set(pick.map((entry) => Date.parse(entry[0])));
+  const cloudPick = cloudMeta.timeline.filter(([iso]) => pickTimes.has(Date.parse(iso)));
   const [rainAt, cloudAt] = await Promise.all([
     loadImages(RAIN_PARAM, pick, signal),
     loadImages(CLOUD_PARAM, cloudPick, signal),
   ]);
-  const times = pick.map(([iso]) => new Date(iso).toISOString()).filter((iso) => rainAt.has(iso));
+  // Keep hours where both rain and cloud frames succeeded so one transient PNG error does not drop the whole run.
+  const times = pick
+    .map(([iso]) => new Date(iso).toISOString())
+    .filter((iso) => rainAt.has(iso) && cloudAt.has(iso));
   if (times.length < 4) throw new Error("AEMET images unavailable");
-  if (times.some((iso) => !cloudAt.has(iso))) throw new Error("AEMET cloud images unavailable");
   const field = clipFieldToHours(
     packAemet(
       times,

@@ -14,17 +14,17 @@ export const LEGEND_STOPS = [0.2, 0.5, 1, 2.5, 6, 12, 25];
 export const RAIN_THRESHOLD = 0.1;
 export const CLOUD_THRESHOLD = 0.25;
 
-const CLOUD_FILL: [number, number, number] = [186, 186, 184];
-const CLOUD_STROKE: [number, number, number] = [22, 20, 16];
+const CLOUD_FILL: [number, number, number] = [176, 180, 184];
+const CLOUD_STROKE: [number, number, number] = [28, 25, 20];
 
 export function colorForCloud(fraction: number): [number, number, number, number] {
   if (!Number.isFinite(fraction) || fraction < CLOUD_THRESHOLD) return [0, 0, 0, 0];
   const t = Math.min(1, (fraction - CLOUD_THRESHOLD) / (1 - CLOUD_THRESHOLD));
-  return [CLOUD_FILL[0], CLOUD_FILL[1], CLOUD_FILL[2], Math.round((0.1 + 0.14 * t) * 255)];
+  return [CLOUD_FILL[0], CLOUD_FILL[1], CLOUD_FILL[2], Math.round((0.18 + 0.28 * t) * 255)];
 }
 
 export function colorForCloudStroke(): [number, number, number, number] {
-  return [CLOUD_STROKE[0], CLOUD_STROKE[1], CLOUD_STROKE[2], Math.round(0.38 * 255)];
+  return [CLOUD_STROKE[0], CLOUD_STROKE[1], CLOUD_STROKE[2], Math.round(0.36 * 255)];
 }
 
 export function colorForMm(mm: number): [number, number, number, number] {
@@ -47,6 +47,31 @@ export function colorForMm(mm: number): [number, number, number, number] {
     Math.round((from.rgba[3] + (to.rgba[3] - from.rgba[3]) * t) * 255),
   ];
 }
+
+export const CLOUD_LUT_SIZE = 256;
+export const CLOUD_LUT = new Uint8ClampedArray(CLOUD_LUT_SIZE * 4);
+for (let i = 0; i < CLOUD_LUT_SIZE; i += 1) {
+  const [r, g, b, a] = colorForCloud(i / (CLOUD_LUT_SIZE - 1));
+  CLOUD_LUT[i * 4] = r;
+  CLOUD_LUT[i * 4 + 1] = g;
+  CLOUD_LUT[i * 4 + 2] = b;
+  CLOUD_LUT[i * 4 + 3] = a;
+}
+
+export const RAIN_LUT_MAX_MM = 50;
+export const RAIN_LUT_STEP = 0.05;
+export const RAIN_LUT_SIZE = Math.round(RAIN_LUT_MAX_MM / RAIN_LUT_STEP) + 1;
+export const RAIN_LUT = new Uint8ClampedArray(RAIN_LUT_SIZE * 4);
+for (let i = 0; i < RAIN_LUT_SIZE; i += 1) {
+  const [r, g, b, a] = colorForMm(i * RAIN_LUT_STEP);
+  RAIN_LUT[i * 4] = r;
+  RAIN_LUT[i * 4 + 1] = g;
+  RAIN_LUT[i * 4 + 2] = b;
+  RAIN_LUT[i * 4 + 3] = a;
+}
+
+export const CLOUD_STROKE_RGBA = colorForCloudStroke();
+export const RISK_RGBA: readonly [number, number, number, number] = [194, 92, 54, 112];
 
 export function cssForMm(mm: number): string {
   const [r, g, b, a] = colorForMm(mm);

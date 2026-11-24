@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { gzipSync } from "node:zlib";
 import { buildConsensusField, selectConsensusSources } from "./consensus";
-import { forecastFromField, resampleWeatherField } from "./field";
+import { forecastFromField, resampleWeatherField, summarizePyrenees } from "./field";
 import { decodeFieldPayload, encodeFieldPayload } from "./fieldPayload";
 import { BOUNDS, gridForSpacing, MAP_MAX_CELLS } from "./geo";
 import type { FieldMeta, WeatherField } from "./types";
@@ -178,5 +178,58 @@ describe("safety-biased consensus", () => {
     });
     expect(selected.freshCount).toBe(1);
     expect(Object.keys(selected.sources)).toEqual(["icon"]);
+  });
+
+  it("respects risk mask when recomputing rainPeaks on decode and resample", () => {
+    const source = field([0.8, 0], [1, 1]);
+    source.risk = new Uint8Array([0, 0]);
+    source.rainPeaks = new Float32Array([0]);
+    const decoded = decodeFieldPayload(encodeFieldPayload(source, { ...meta, modelId: "consensus" }));
+    expect(decoded.field.rainPeaks[0]).toBe(0);
+    const resampled = resampleWeatherField(source, { cols: 4, rows: 2 });
+    expect(resampled.rainPeaks[0]).toBe(0);
+  });
+
+  it("summarizes Pyrenees regions and averages agreement over wet cells only", () => {
+    const cols = 20;
+    const rows = 10;
+    const cells = cols * rows;
+    const rain = new Float32Array(cells);
+    const cloud = new Float32Array(cells).fill(0.1);
+    const valid = new Uint8Array(cells).fill(1);
+    const risk = new Uint8Array(cells);
+    const agreement = new Uint8Array(cells);
+    // Place a moderate shower around Núria (catalan: lat 42.397, lon 2.153) with 80% agreement (204/255)
+    const col = Math.round(((2.153 - BOUNDS.west) / (BOUNDS.east - BOUNDS.west)) * (cols - 1));
+    const row = Math.round(((42.397 - BOUNDS.south) / (BOUNDS.north - BOUNDS.south)) * (rows - 1));
+    const idx = row * cols + col;
+    rain[idx] = 3.2;
+    cloud[idx] = 0.9;
+    risk[idx] = 1;
+    agreement[idx] = 204;
+
+    const summary = summarizePyrenees(
+      {
+        cols,
+        rows,
+        times: ["2026-09-04T12:00:00Z"],
+        rain,
+        rainPeaks: new Float32Array([3.2]),
+        cloud,
+        cloudPeaks: new Float32Array([0.9]),
+        valid,
+        risk,
+        agreement,
+      },
+      0,
+    );
+    expect(summary.status).toBe("moderate");
+    expect(summary.peakMm).toBeCloseTo(3.2, 4);
+    // Agreement must reflect 80% over the wet cell, NOT 80% / 200 cells (~0%)!
+    expect(summary.wetAgreementPct).toBe(80);
+    const catalan = summary.regions.find((r) => r.region === "catalan");
+    const aragonese = summary.regions.find((r) => r.region === "aragonese");
+    expect(catalan?.status).toBe("moderate");
+    expect(aragonese?.status).toBe("clear");
   });
 });

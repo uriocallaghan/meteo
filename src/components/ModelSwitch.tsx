@@ -1,6 +1,7 @@
 import type { Copy } from "../lib/copy";
 import { t } from "../lib/copy";
 import { MODEL_ORDER } from "../lib/models";
+import { formatHour } from "../lib/time";
 import type { Lang, ModelId, PublicModelHealth } from "../lib/types";
 
 const WHY: Record<ModelId, keyof Copy> = {
@@ -31,7 +32,7 @@ export function ModelSwitch({
     if (!state) return copy.loading;
     if (state.status === "missing") return copy.error;
     const updated = state.lastSuccessAt
-      ? `${copy.updated} ${new Intl.DateTimeFormat(lang, { hour: "2-digit", minute: "2-digit" }).format(new Date(state.lastSuccessAt))}`
+      ? `${copy.updated} ${formatHour(state.lastSuccessAt, lang)}`
       : copy.error;
     if (state.stale) return `${copy.staleData} · ${updated}`;
     if (state.status === "degraded") return `${copy.lowConfidence} · ${updated}`;

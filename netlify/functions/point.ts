@@ -3,8 +3,44 @@ import { fetchPointForecast } from "../../src/lib/api";
 import { forecastFromField } from "../../src/lib/field";
 import { decodeFieldPayload } from "../../src/lib/fieldPayload";
 import { isModelId, MODELS } from "../../src/lib/models";
-import { POINT_HORIZON_HOURS } from "../../src/lib/time";
+import { nearestTimeIndex, POINT_HORIZON_HOURS } from "../../src/lib/time";
+import type { PointForecast } from "../../src/lib/types";
 import { durableHeaders, readFieldPayload } from "./_shared/store";
+
+async function enrichWithAuxiliary(
+  base: PointForecast,
+  lat: number,
+  lon: number,
+): Promise<PointForecast> {
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 2_000);
+    try {
+      const aux = await fetchPointForecast(lat, lon, MODELS.icon, controller.signal);
+      const byHour = new Map<number, number>();
+      aux.time.forEach((iso, idx) => {
+        const ms = Date.parse(iso);
+        if (Number.isFinite(ms)) byHour.set(Math.round(ms / 3600_000), idx);
+      });
+      const snowfall = base.snowfall.slice();
+      const temperature = base.temperature.slice();
+      const weatherCode = base.weatherCode.slice();
+      base.time.forEach((iso, i) => {
+        const key = Math.round(Date.parse(iso) / 3600_000);
+        const match = byHour.get(key);
+        if (match === undefined) return;
+        snowfall[i] = aux.snowfall[match] ?? 0;
+        temperature[i] = aux.temperature[match] ?? 0;
+        weatherCode[i] = aux.weatherCode[match] ?? 0;
+      });
+      return { ...base, snowfall, temperature, weatherCode };
+    } finally {
+      clearTimeout(timeout);
+    }
+  } catch {
+    return base;
+  }
+}
 
 export default async (request: Request) => {
   const query = new URL(request.url).searchParams;
@@ -35,17 +71,17 @@ export default async (request: Request) => {
     const payload = await readFieldPayload(id, "full");
     if (!payload) throw new Error("point forecast unavailable");
     const forecast = forecastFromField(decodeFieldPayload(payload).field, lat, lon);
-    const limit = Math.min(POINT_HORIZON_HOURS, forecast.time.length);
-    return new Response(
-      JSON.stringify({
-        time: forecast.time.slice(0, limit),
-        precipitation: forecast.precipitation.slice(0, limit),
-        snowfall: forecast.snowfall.slice(0, limit),
-        temperature: forecast.temperature.slice(0, limit),
-        weatherCode: forecast.weatherCode.slice(0, limit),
-      }),
-      { headers: durableHeaders },
-    );
+    const start = nearestTimeIndex(forecast.time);
+    const end = Math.min(start + POINT_HORIZON_HOURS, forecast.time.length);
+    const sliced: PointForecast = {
+      time: forecast.time.slice(start, end),
+      precipitation: forecast.precipitation.slice(start, end),
+      snowfall: forecast.snowfall.slice(start, end),
+      temperature: forecast.temperature.slice(start, end),
+      weatherCode: forecast.weatherCode.slice(start, end),
+    };
+    const enriched = await enrichWithAuxiliary(sliced, lat, lon);
+    return new Response(JSON.stringify(enriched), { headers: durableHeaders });
   } catch (error) {
     return new Response(JSON.stringify({ error: error instanceof Error ? error.message : "point unavailable" }), {
       status: 503,
