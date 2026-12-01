@@ -12,3 +12,8 @@ playwright-report
 
 # Local Netlify folder
 .netlify
+
+# Secrets and local environment files
+.env
+.env.*
+!.env.example
